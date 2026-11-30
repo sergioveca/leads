@@ -133,13 +133,13 @@ final class PodioSeller
         if ($p['dm_equity_pct'] !== null && (float)$p['dm_equity_pct'] < 0) {
             $listTypes['Negative Equity'] = true;
         }
-        $leadsList = (string)(Db::val('SELECT list_name FROM sms_export_log WHERE phone = ? ORDER BY exported_at DESC LIMIT 1', [$phone10]) ?? '');
+        $leadsList = (string)(Db::val('SELECT c.name FROM campaign_numbers cn JOIN campaigns c ON c.id = cn.campaign_id WHERE cn.phone = ? ORDER BY c.created_at DESC, c.id DESC LIMIT 1', [$phone10]) ?? '');
         $base = 'https://leads.4-return.com';
         $notes = array_filter([
             '4Return Leads score ' . (int)$p['score'] . ': ' . $base . '/lead?id=' . rawurlencode((string)$p['parcel_id']),
             $p['dm_estimated_value'] !== null ? 'Est. value ' . $money($p['dm_estimated_value']) . ($p['dm_equity_pct'] !== null ? ' · equity ' . (int)$p['dm_equity_pct'] . '%' : '') . ($loan !== null ? ' · loan ' . $money($loan) : '') . ' (DealMachine)' : null,
             $backTaxes > 0 ? 'Back taxes owed: ' . $money($backTaxes) : null,
-            $leadsList !== '' ? 'Leads list: ' . $leadsList : null,
+            $leadsList !== '' ? 'SMS campaign: ' . $leadsList : null,
             $p['sale_date'] ? 'Last sale: ' . $p['sale_date'] . ($years !== '' ? " ($years years ago)" : '') . ($p['sale_price'] ? ' for ' . $money($p['sale_price']) : '') : null,
             $p['owner1'] ? 'Owner of record: ' . $p['owner1'] . ($p['mail_address'] ? ' · mailing ' . trim($p['mail_address'] . ', ' . $p['mail_city'] . ' ' . $p['mail_state'] . ' ' . $p['mail_zip']) : '') : null,
             $p['year_built'] || $p['dm_year_built'] ? 'Year built: ' . ($p['dm_year_built'] ?? $p['year_built']) : null,

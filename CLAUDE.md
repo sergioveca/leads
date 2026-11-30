@@ -17,6 +17,7 @@ Motivated-seller lead engine for 4Return (wholesaling) and its clients (first cl
 - Lists (`docs/lists.md`): motivators in `src/Motivators.php` (SQL + PHP, kept in sync by tests). Leads page picker: Must / Any of / Exclude + stacked count. Saved lists (`saved_lists`, 10 starter lists) with hourly counts and "new since last export".
 - Detroit Legal News (mortgage foreclosure + probate notices) forbids robots in its Terms of Use: no scraping. Pending: written permission/feed, or a manual Excel export uploaded into Leads.
 - **New Podio Seller** (`docs/podio.md`, migration 007): Slack #hd-acq-replies button → review page `/podio/new` → Contact + Seller Lead in Home Detroit's Podio (signed in as the user's own Podio login, PODIO_* in .env), reply as comment, lead set to Contacted and left out of SMS exports. `/podio/check` shows the field mapping.
+- **Campaigns** (`docs/campaigns.md`, migration 008): every Export for SMS is a named campaign (`/campaigns`); new exports skip numbers already texted unless "follow-up" is ticked; Leads filters "Texted" and "Traced, not texted yet". The Nov 25, 2026 exports are the first campaign.
 - DealMachine API (`docs/dealmachine.md`): enrichment by APN (Wayne FIPS 26163) with address fallback; ~2 credits/match, misses and repeats free; DNC check free.
 
 ## Decisions so far

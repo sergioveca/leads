@@ -22,10 +22,22 @@ final class Exports
         'parcel_id', 'score', 'motivators', 'why_this_lead', 'status', 'other_properties', 'lead_url',
     ];
 
-    /** @return array{0:array<int,array>,1:int} rows (assoc) and number of leads they came from */
-    public static function smsRows(array $f, array $user, string $baseUrl, int $limit = 20000): array
+    /**
+     * @param bool $skipTexted leave out numbers already texted in a campaign (Campaigns::create)
+     * @param int|null $campaignId only that campaign's numbers (re-download), Podio-pushed ones included
+     * @return array{0:array<int,array>,1:int} rows (assoc) and number of leads they came from
+     */
+    public static function smsRows(array $f, array $user, string $baseUrl, int $limit = 20000, bool $skipTexted = false, ?int $campaignId = null): array
     {
         [$where, $params] = LeadQuery::where($f, $user);
+        $extra = $campaignId !== null ? '' : ' AND NOT EXISTS (SELECT 1 FROM podio_pushes pp WHERE pp.phone = ph.number OR pp.parcel_id = p.parcel_id)';
+        if ($skipTexted) {
+            $extra .= ' AND NOT EXISTS (SELECT 1 FROM campaign_numbers cn WHERE cn.phone = ph.number)';
+        }
+        if ($campaignId !== null) {
+            $extra .= ' AND EXISTS (SELECT 1 FROM campaign_numbers cn2 WHERE cn2.campaign_id = ? AND cn2.phone = ph.number AND cn2.parcel_id = p.parcel_id)';
+            $params[] = $campaignId;
+        }
         $rows = Db::all(
             "SELECT p.*, c.first_name, c.last_name, c.full_name, c.contact_type, c.is_resident,
                     ph.number, ph.phone_type, ph.carrier, ph.confidence, ph.usage_12m,
@@ -34,8 +46,7 @@ final class Exports
              JOIN contacts c ON c.parcel_id = p.parcel_id
              JOIN phones ph ON ph.contact_id = c.id
              LEFT JOIN opt_outs o ON o.value = ph.number
-             WHERE $where AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0 AND o.id IS NULL
-               AND NOT EXISTS (SELECT 1 FROM podio_pushes pp WHERE pp.phone = ph.number OR pp.parcel_id = p.parcel_id)
+             WHERE $where AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0 AND o.id IS NULL$extra
              ORDER BY " . LeadQuery::order($f['sort']) . ", (c.contact_type = 'owner') DESC, ph.confidence DESC
              LIMIT " . (int)$limit,
             $params
@@ -50,6 +61,9 @@ final class Exports
                 $other = self::fullAddress($r);
                 if ($r['parcel_id'] !== $byPhone[$n]['parcel_id'] && !str_contains($byPhone[$n]['other_properties'], $other)) {
                     $byPhone[$n]['other_properties'] = ltrim($byPhone[$n]['other_properties'] . '; ' . $other, '; ');
+                }
+                if ($r['parcel_id'] !== $byPhone[$n]['parcel_id'] && !in_array($r['parcel_id'], $byPhone[$n]['_other_parcels'], true)) {
+                    $byPhone[$n]['_other_parcels'][] = (string)$r['parcel_id']; // not a CSV column: for Campaigns
                 }
                 continue;
             }
@@ -73,20 +87,10 @@ final class Exports
                 'parcel_id' => (string)$r['parcel_id'], 'score' => (string)$r['score'], 'motivators' => $motiv[$r['parcel_id']] ?? '',
                 'why_this_lead' => $val($r['score_reasons']), 'status' => Pipeline::label($r['status']), 'other_properties' => '',
                 'lead_url' => $baseUrl . '/lead?id=' . rawurlencode((string)$r['parcel_id']),
+                '_other_parcels' => [],
             ];
         }
         return [array_values($byPhone), count($motiv)];
-    }
-
-    /** Remembers which list each exported number came from (Podio "List Type"). */
-    public static function logSms(array $rows, string $listName): void
-    {
-        $now = gmdate('Y-m-d H:i:s');
-        foreach (array_chunk($rows, 500) as $chunk) {
-            Db::upsert('sms_export_log', array_map(static fn($r) => [
-                'phone' => $r['phone'], 'parcel_id' => $r['parcel_id'], 'list_name' => mb_substr($listName, 0, 120), 'exported_at' => $now,
-            ], $chunk), ['list_name', 'exported_at']);
-        }
     }
 
     /** @return array<string,string> parcel_id => "Label | Label" */

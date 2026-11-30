@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 use Leads\Auth;
+use Leads\Campaigns;
 use Leads\Db;
 use Leads\Env;
 use Leads\Jobs;
@@ -110,6 +111,7 @@ if ($path === '/logout' && $method === 'POST') {
 $user = Auth::require();
 $clientId = $user['client_id'] ? (int)$user['client_id'] : null;
 $isAdmin = $user['role'] === 'admin';
+$baseUrl = ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'leads.4-return.com');
 
 if ($method === 'POST') {
     Auth::checkCsrf();
@@ -150,7 +152,8 @@ switch (true) {
         $per = in_array($per, [50, 100, 250], true) ? $per : 50;
         $rows = Db::all(
             "SELECT p.*, xc.name AS exclusive_client, (SELECT GROUP_CONCAT(DISTINCT s.type) FROM signals s WHERE s.parcel_id = p.parcel_id AND s.active = 1) AS sig_types,
-                    (SELECT COUNT(*) FROM contacts c JOIN phones ph ON ph.contact_id = c.id WHERE c.parcel_id = p.parcel_id AND COALESCE(ph.is_dnc,0) = 0) AS ok_phones
+                    (SELECT COUNT(*) FROM contacts c JOIN phones ph ON ph.contact_id = c.id WHERE c.parcel_id = p.parcel_id AND COALESCE(ph.is_dnc,0) = 0) AS ok_phones,
+                    (SELECT MAX(cm.created_at) FROM campaign_numbers cn JOIN campaigns cm ON cm.id = cn.campaign_id WHERE cn.parcel_id = p.parcel_id) AS texted_at
              FROM properties p LEFT JOIN clients xc ON xc.id = p.exclusive_client_id WHERE $where ORDER BY " . LeadQuery::order($f['sort']) . ' LIMIT ' . $per . ' OFFSET ' . (($page - 1) * $per),
             $params
         );
@@ -170,7 +173,8 @@ switch (true) {
         $munis = array_column(Db::all('SELECT municipality, COUNT(*) n FROM properties WHERE is_excluded = 0 GROUP BY municipality ORDER BY n DESC LIMIT 80'), 'municipality');
         $clients = $isAdmin ? Db::all('SELECT id, name FROM clients WHERE id <> ? ORDER BY name', [$clientId ?? 0]) : [];
         $list = !empty($_GET['list']) ? Db::one('SELECT * FROM saved_lists WHERE id = ?', [(int)$_GET['list']]) : null;
-        View::render('leads', compact('f', 'rows', 'total', 'page', 'per', 'munis', 'clients', 'isAdmin', 'list'), 'Leads');
+        $campaignOptions = Campaigns::options();
+        View::render('leads', compact('f', 'rows', 'total', 'page', 'per', 'munis', 'clients', 'isAdmin', 'list', 'campaignOptions'), 'Leads');
         break;
 
     case $path === '/lists':
@@ -227,13 +231,14 @@ switch (true) {
             $c['emails'] = Db::all('SELECT em.*, (o.id IS NOT NULL) AS opted_out FROM emails em LEFT JOIN opt_outs o ON o.value = em.address WHERE em.contact_id = ? ORDER BY em.confidence DESC', [$c['id']]);
         }
         unset($c);
+        $texted = Campaigns::forPhones(array_merge([], ...array_map(static fn($c) => array_column($c['phones'], 'number'), $contacts)));
         Auth::audit('view_lead', $id);
         $events = Pipeline::events($id);
         $motivators = Motivators::evaluate($p, array_filter($signals, static fn($s) => (int)$s['active'] === 1));
         $canWork = Pipeline::canWork($p, $user);
         $canEdit = Pipeline::canEdit($p, $user);
         $clients = $isAdmin ? Db::all('SELECT id, name FROM clients WHERE id <> ? ORDER BY name', [$clientId ?? 0]) : [];
-        View::render('lead', compact('p', 'signals', 'contacts', 'events', 'canWork', 'canEdit', 'clients', 'isAdmin', 'motivators'), $p['address'] ?: $id);
+        View::render('lead', compact('p', 'signals', 'contacts', 'events', 'canWork', 'canEdit', 'clients', 'isAdmin', 'motivators', 'texted'), $p['address'] ?: $id);
         break;
 
     case $path === '/lead/update' && $method === 'POST':
@@ -349,17 +354,69 @@ switch (true) {
         View::redirect((string)($_POST['back'] ?? '/leads'));
 
     case $path === '/export-sms.csv':
+        // old link: every SMS export is now a campaign
+        View::redirect('/campaigns/new?' . (string)($_SERVER['QUERY_STRING'] ?? ''));
+
+    case $path === '/campaigns':
+        $campaigns = Campaigns::all();
+        $runs = Campaigns::traceRuns();
+        [$rw, $rp] = LeadQuery::where(LeadQuery::filters(['traced' => 'ready', 'min' => 0]), $user);
+        $ready = (int)Db::val("SELECT COUNT(*) FROM properties p WHERE $rw", $rp); // traced, not texted yet (working pool)
+        View::render('campaigns', compact('campaigns', 'runs', 'ready'), 'Campaigns');
+        break;
+
+    case $path === '/campaigns/new':
         $f = LeadQuery::filters($_GET);
-        $base = ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'leads.4-return.com');
         $list = !empty($_GET['list']) ? Db::one('SELECT id, name FROM saved_lists WHERE id = ?', [(int)$_GET['list']]) : null;
-        $slug = $list ? preg_replace('/[^a-z0-9]+/', '-', strtolower($list['name'])) . '-' : '';
-        [$rows, $leads] = \Leads\Exports::smsRows($f, $user, $base);
+        $sug = (string)($_GET['s'] ?? '');
+        $source = $list['name'] ?? (\Leads\Suggestions::all()[$sug]['name'] ?? 'Leads search');
+        $preview = Campaigns::preview($f, $user, $baseUrl);
+        View::render('campaign_new', compact('f', 'list', 'sug', 'source', 'preview'), 'New SMS campaign');
+        break;
+
+    case $path === '/campaigns/create' && $method === 'POST':
+        $f = LeadQuery::filters($_POST);
+        $list = !empty($_POST['list']) ? Db::one('SELECT id, name FROM saved_lists WHERE id = ?', [(int)$_POST['list']]) : null;
+        $source = $list['name'] ?? (\Leads\Suggestions::all()[(string)($_POST['s'] ?? '')]['name'] ?? 'Leads search');
+        $c = Campaigns::create($f, $user, (string)($_POST['name'] ?? ''), $source, !empty($_POST['include_texted']), $baseUrl);
+        if ($c['numbers'] === 0) {
+            Db::run('DELETE FROM campaigns WHERE id = ?', [$c['id']]);
+            View::flash('No numbers to text with these filters: every textable number was already texted (tick "Include numbers already texted" for a follow-up) or there are no traced leads.', 'err');
+            View::redirect('/campaigns/new?' . Lists::query($f) . ($list ? '&list=' . (int)$list['id'] : ''));
+        }
         if ($list) {
             Db::run('UPDATE saved_lists SET last_exported_at = UTC_TIMESTAMP(), last_new = 0 WHERE id = ?', [$list['id']]);
         }
-        \Leads\Exports::logSms($rows, $list['name'] ?? (\Leads\Suggestions::all()[(string)($_GET['s'] ?? '')]['name'] ?? 'Leads search'));
-        Auth::audit('export_sms', count($rows) . " numbers from $leads leads " . json_encode($f));
-        \Leads\Exports::send('sms-' . $slug . date('Ymd-His') . '.csv', \Leads\Exports::SMS_COLUMNS, $rows);
+        Auth::audit('campaign_created', "campaign {$c['id']}: {$c['numbers']} numbers, {$c['properties']} leads " . json_encode($f));
+        View::flash("Campaign created: {$c['numbers']} numbers for {$c['properties']} properties. The CSV is downloading.");
+        View::redirect('/campaign?id=' . $c['id'] . '&download=1');
+
+    case $path === '/campaign':
+        $campaign = Campaigns::find((int)($_GET['id'] ?? 0));
+        if (!$campaign) {
+            http_response_code(404);
+            View::render('message', ['message' => 'Campaign not found.'], 'Not found');
+            break;
+        }
+        $leads = Campaigns::leads((int)$campaign['id']);
+        View::render('campaign', compact('campaign', 'leads'), $campaign['name']);
+        break;
+
+    case $path === '/campaign/rename' && $method === 'POST':
+        Campaigns::rename((int)($_POST['id'] ?? 0), (string)($_POST['name'] ?? ''));
+        View::flash('Campaign renamed.');
+        View::redirect('/campaign?id=' . (int)($_POST['id'] ?? 0));
+
+    case $path === '/campaign.csv':
+        $campaign = Campaigns::find((int)($_GET['id'] ?? 0));
+        if (!$campaign) {
+            http_response_code(404);
+            exit;
+        }
+        $rows = Campaigns::rows((int)$campaign['id'], $user, $baseUrl);
+        Auth::audit('export_sms', count($rows) . " numbers, campaign {$campaign['id']}");
+        $slug = trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower($campaign['name'])), '-');
+        \Leads\Exports::send('sms-' . $slug . '-' . date('Ymd-His', (int)strtotime($campaign['created_at'] . ' UTC')) . '.csv', \Leads\Exports::SMS_COLUMNS, $rows);
 
     case $path === '/export.csv':
         $f = LeadQuery::filters($_GET);

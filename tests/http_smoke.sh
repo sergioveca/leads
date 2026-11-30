@@ -66,10 +66,23 @@ curl -sS -b "$JAR" -c "$JAR" -o /dev/null --data-urlencode "_csrf=$TOKEN" --data
   --data-urlencode "status=offer" --data-urlencode "note=Offered 35k via HTTP test" "$BASE/lead/update"
 page "/lead?id=$PID" "Offered 35k via HTTP test"
 
-# SMS export downloads with the right header
-curl -sS -b "$JAR" -o "$JAR.csv" "$BASE/export-sms.csv?view=all&status=any&min=0"; HDR=$(head -1 "$JAR.csv")
-if [[ "$HDR" == first_name,last_name,phone,address,* ]]; then echo "ok   export-sms.csv header"; else echo "FAIL export-sms.csv header: $HDR"; fails=$((fails+1)); fi
+# SMS export = campaign: old link redirects, new-campaign page, create (follow-up), campaign page and CSV
+LOC=$(curl -sS -b "$JAR" -o /dev/null -w '%{redirect_url}' "$BASE/export-sms.csv?view=all&status=any&min=0")
+if [[ "$LOC" == */campaigns/new\?view=all* ]]; then echo "ok   export-sms.csv redirects to a new campaign"; else echo "FAIL export-sms.csv redirect: $LOC"; fails=$((fails+1)); fi
 page "/leads" "Export for SMS"
+page "/campaigns/new?view=all&status=any&min=0" "Create campaign &amp; download CSV"
+page /campaigns "Skip trace runs"
+page "/leads?traced=ready&min=0" "Traced, not texted yet"
+page "/leads?texted=never" "Never texted"
+CID=$(cat storage/cache/smoke_campaign.txt 2>/dev/null || echo 1)
+page "/campaign?id=$CID" "Download CSV"
+curl -sS -b "$JAR" -o "$JAR.csv" "$BASE/campaign.csv?id=$CID"; HDR=$(head -1 "$JAR.csv")
+if [[ "$HDR" == first_name,last_name,phone,address,* ]] && [ "$(wc -l < "$JAR.csv")" -ge 2 ]; then echo "ok   campaign.csv header and rows"; else echo "FAIL campaign.csv: $HDR"; fails=$((fails+1)); fi
+TOKEN=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/campaigns/new?view=all&status=any&min=0" | csrf)
+LOC=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{redirect_url}' --data-urlencode "_csrf=$TOKEN" --data-urlencode "view=all" --data-urlencode "status=any" \
+  --data-urlencode "min=0" --data-urlencode "name=CI follow-up" --data-urlencode "include_texted=1" "$BASE/campaigns/create")
+if [[ "$LOC" == */campaign\?id=*download=1 ]]; then echo "ok   POST /campaigns/create"; else echo "FAIL POST /campaigns/create: $LOC"; fails=$((fails+1)); fi
+page /campaigns "CI follow-up"
 page "/podio/new?phone=3135550001&address=618%20Gladstone" "Create in Podio"
 page "/podio/new" "it needs the seller"
 page "/podio/check" "Not connected"

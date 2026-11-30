@@ -42,7 +42,10 @@ final class LeadQuery
             'ptype' => in_array($in['ptype'] ?? '', ['house', 'land'], true) ? $in['ptype'] : '',
             'muni' => trim((string)($in['muni'] ?? '')),
             'county' => in_array(strtoupper((string)($in['county'] ?? '')), ['WAYNE', 'MACOMB'], true) ? strtoupper((string)$in['county']) : '',
-            'traced' => in_array($in['traced'] ?? '', ['yes', 'no', 'phone'], true) ? $in['traced'] : '',
+            'traced' => in_array($in['traced'] ?? '', ['yes', 'no', 'phone', 'ready'], true) ? $in['traced'] : '',
+            // SMS campaigns: never / any / one campaign id
+            'texted' => (in_array($in['texted'] ?? '', ['never', 'any'], true) || (ctype_digit((string)($in['texted'] ?? '')) && (int)$in['texted'] > 0))
+                ? (string)$in['texted'] : '',
             'zip' => preg_replace('/\D/', '', (string)($in['zip'] ?? '')) ?? '',
             'status' => ($status === 'any' || $status === 'open' || isset(Pipeline::STATUSES[$status])) ? $status : 'open',
             'view' => $view,
@@ -163,6 +166,21 @@ final class LeadQuery
         } elseif ($f['traced'] === 'phone') {
             $w[] = 'EXISTS (SELECT 1 FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number
                     WHERE c.parcel_id = p.parcel_id AND COALESCE(ph.is_dnc, 0) = 0 AND o.id IS NULL)';
+        } elseif ($f['traced'] === 'ready') {
+            // traced, not texted yet: a textable mobile that is in no campaign and not in Podio, property never texted
+            $w[] = "EXISTS (SELECT 1 FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number
+                    WHERE c.parcel_id = p.parcel_id AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0 AND o.id IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM campaign_numbers cnr WHERE cnr.phone = ph.number)
+                      AND NOT EXISTS (SELECT 1 FROM podio_pushes ppr WHERE ppr.phone = ph.number))
+                    AND NOT EXISTS (SELECT 1 FROM campaign_numbers cnp WHERE cnp.parcel_id = p.parcel_id)";
+        }
+        if ($f['texted'] === 'never') {
+            $w[] = 'NOT EXISTS (SELECT 1 FROM campaign_numbers cnt WHERE cnt.parcel_id = p.parcel_id)';
+        } elseif ($f['texted'] === 'any') {
+            $w[] = 'EXISTS (SELECT 1 FROM campaign_numbers cnt WHERE cnt.parcel_id = p.parcel_id)';
+        } elseif ($f['texted'] !== '') {
+            $w[] = 'EXISTS (SELECT 1 FROM campaign_numbers cnt WHERE cnt.parcel_id = p.parcel_id AND cnt.campaign_id = ?)';
+            $p[] = (int)$f['texted'];
         }
         return [implode(' AND ', $w), $p];
     }

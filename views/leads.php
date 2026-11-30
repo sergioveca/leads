@@ -108,6 +108,13 @@ $sugNow = isset($_GET['s'], $sugs[(string)$_GET['s']]) ? (string)$_GET['s'] : ''
         <option value="phone" <?= $f['traced'] === 'phone' ? 'selected' : '' ?>>Has callable phone</option>
         <option value="yes" <?= $f['traced'] === 'yes' ? 'selected' : '' ?>>Traced (matched)</option>
         <option value="no" <?= $f['traced'] === 'no' ? 'selected' : '' ?>>Not traced yet</option>
+        <option value="ready" <?= $f['traced'] === 'ready' ? 'selected' : '' ?>>Traced, not texted yet</option>
+      </select></label>
+      <label>Texted<select name="texted">
+        <option value="">Any</option>
+        <option value="never" <?= $f['texted'] === 'never' ? 'selected' : '' ?>>Never texted</option>
+        <option value="any" <?= $f['texted'] === 'any' ? 'selected' : '' ?>>Texted (any campaign)</option>
+        <?php foreach ($campaignOptions as $co): ?><option value="<?= (int)$co['id'] ?>" <?= $f['texted'] === (string)$co['id'] ? 'selected' : '' ?>>In: <?= e(mb_strimwidth($co['name'], 0, 50, '…')) ?></option><?php endforeach; ?>
       </select></label>
       <label>Sort<select name="sort">
         <option value="score">Score</option>
@@ -120,7 +127,7 @@ $sugNow = isset($_GET['s'], $sugs[(string)$_GET['s']]) ? (string)$_GET['s'] : ''
       <button type="submit">Filter</button>
       <a class="btn secondary" href="/leads<?= $f['view'] !== 'pool' ? '?view=' . e($f['view']) : '' ?>">Reset</a>
       <a class="btn secondary" href="/export.csv?<?= e($qsNow . ($list ? '&list=' . (int)$list['id'] : '')) ?>" title="Up to 5,000 rows, highest score first; DNC and opted-out numbers removed">Export CSV</a>
-      <a class="btn secondary" href="/export-sms.csv?<?= e($qsNow . ($list ? '&list=' . (int)$list['id'] : '') . ($sugNow !== '' ? '&s=' . urlencode($sugNow) : '')) ?>" title="One row per textable mobile number (wireless, not DNC, not opted out), first_name, last_name, phone, address first. Only skip-traced leads have numbers.">Export for SMS</a>
+      <a class="btn secondary" href="/campaigns/new?<?= e($qsNow . ($list ? '&list=' . (int)$list['id'] : '') . ($sugNow !== '' ? '&s=' . urlencode($sugNow) : '')) ?>" title="Saves the textable mobile numbers (wireless, not DNC, not opted out, not texted before) as a campaign and downloads its CSV. Only skip-traced leads have numbers.">Export for SMS</a>
     </div>
   </form>
   <form method="post" action="/lists/save" class="filters" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
@@ -178,7 +185,8 @@ $sugNow = isset($_GET['s'], $sugs[(string)$_GET['s']]) ? (string)$_GET['s'] : ''
       <td class="hide-sm right"><?= $r['dm_equity_pct'] !== null ? (int)$r['dm_equity_pct'] . '%' : '<span class="mute">—</span>' ?></td>
       <td><?php if ((int)$r['ok_phones'] > 0): ?><span class="chip okc"><?= (int)$r['ok_phones'] ?> phone<?= (int)$r['ok_phones'] > 1 ? 's' : '' ?></span>
           <?php elseif ($r['traced_at']): ?><span class="chip"><?= $r['dm_matched'] ? 'No phone' : 'No match' ?></span>
-          <?php else: ?><span class="mute small">Not traced</span><?php endif; ?></td>
+          <?php else: ?><span class="mute small">Not traced</span><?php endif; ?>
+          <?php if ($r['texted_at']): ?><span class="chip" title="Texted in an SMS campaign">Texted <?= e(when($r['texted_at'], 'M j')) ?></span><?php endif; ?></td>
     </tr>
     <?php endforeach; ?>
     <?php if (!$rows): ?><tr><td colspan="7" class="mute">No leads match these filters.</td></tr><?php endif; ?>
