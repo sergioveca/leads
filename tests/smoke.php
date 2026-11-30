@@ -309,8 +309,10 @@ $thread = [
 $dr = PodioSeller::draft('3135550001', 'T-ESTATE.', '', $thread);
 $dd = $dr['draft'];
 check(count($dr['choices']) === 2 && $dd['parcel_id'] === 'T-ESTATE.' && $dd['name'] === 'Mary Jones' && $dd['address'] === '618 Gladstone St, Detroit, MI 48202', 'Podio draft: owner with 2 properties, picked one, name and full address: ' . json_encode([$dd['name'], $dd['address']]));
-check($dd['reply'] === 'Reply: "Yes I would!"' && $dd['lead_came_in'] === date('Y-m-d H:i', strtotime('2026-11-25 15:30:00 UTC')), 'Podio draft: reply comment and date lead came in (Miami time)');
-check($dd['value'] === '85000' && $dd['paid_off'] === 'Yes' && $dd['beds'] === '3' && str_contains($dd['notes'], '/lead?id=T-ESTATE.') && $dd['county'] === 'Wayne', 'Podio draft: DealMachine value, paid off, beds, Leads link, county');
+check($dd['reply'] === '"Yes I would!"' &&$dd['lead_came_in'] === date('Y-m-d H:i', strtotime('2026-11-25 15:30:00 UTC')), 'Podio draft: reply comment and date lead came in (Miami time)');
+check($dd['value'] === '85000' && $dd['paid_off'] === 'Yes' && $dd['beds'] === '3' && !str_contains($dd['notes'], 'leads.4-return.com') && !str_contains($dd['notes'], 'DealMachine') && str_contains($dd['notes'], 'Est. value $85,000') && $dd['county'] === 'Wayne', 'Podio draft: value, paid off, beds, county; notes without Leads link or DealMachine label');
+$ds = PodioSeller::draft('3135550001', 'T-ESTATE.', '', $thread, "\"Well it's 70,000.00 so if I'm not getting that u can stop :octagonal_sign:\"")['draft'];
+check($ds['reply'] === "\"Well it's 70,000.00 so if I'm not getting that u can stop :octagonal_sign:\"", 'Podio comment uses the reply from the Slack card when given: ' . $ds['reply']);
 check(PodioSeller::sellerValues($dd, 555)['Seller Contact'] === 555 && PodioSeller::sellerValues($dd, 555)['Property Paid off?'][0] === 'Yes' && PodioSeller::contactValues($dd)['Contact Type'] === 'Seller', 'Podio values for both apps');
 $multi = ['id' => 11, 'external_id' => 'list-type', 'type' => 'category', 'label' => 'List Type', 'required' => false, 'multiple' => true, 'apps' => [],
     'options' => [['id' => 31, 'text' => 'Probate'], ['id' => 32, 'text' => 'Tax Default'], ['id' => 33, 'text' => 'Code Violations']]];

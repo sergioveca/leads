@@ -544,7 +544,7 @@ switch (true) {
         Auth::require(true);
         $phone = \Leads\PodioSeller::phone10((string)($_GET['phone'] ?? ''));
         $messages = strlen($phone) === 10 ? \Leads\PodioSeller::messages($phone) : [];
-        $r = \Leads\PodioSeller::draft($phone, isset($_GET['pid']) && $_GET['pid'] !== '' ? (string)$_GET['pid'] : null, (string)($_GET['address'] ?? ''), $messages);
+        $r = \Leads\PodioSeller::draft($phone, isset($_GET['pid']) && $_GET['pid'] !== '' ? (string)$_GET['pid'] : null, (string)($_GET['address'] ?? ''), $messages, (string)($_GET['reply'] ?? ''));
         View::render('podio', $r + ['error' => null, 'done' => null, 'configured' => \Leads\Podio::configured()], 'New Podio Seller');
         break;
 

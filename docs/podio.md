@@ -5,12 +5,13 @@ filled with what Leads knows about the property, after a human review.
 
 ## Flow
 1. sms.4-return.com posts the reply to Slack `#hd-acq-replies` (C0CLUSJJP7Y) with a **New Podio Seller** button:
-   `https://leads.4-return.com/podio/new?phone=+13137197372&address=15517%20Lauder%20St…`
+   `https://leads.4-return.com/podio/new?phone=+13137197372&address=15517%20Lauder%20St…&reply=<the reply on the card>`
 2. The review page (admin login) matches the phone to traced leads (owner with several properties: pick one), pulls the
    SMS thread from the SMS app's read-only bridge, and pre-fills every field. Everything is editable.
 3. **Create in Podio**: finds the Contact by phone (Leads' own record first, then Podio search) or creates it
    (Complete Name, Phone Number as mobile, Contact Type = Seller, Address), creates the Seller Lead linked to it, and posts
-   the seller's replies as a comment (`Reply: "…"`).
+   the seller's reply as a comment (`"…"`): the reply from the Slack card (`reply=`) when the button carries it, else
+   the inbound messages from the SMS app's history bridge.
 4. Leads records the push (`podio_pushes`), sets the lead to Contacted with the Podio link as a note, and the number
    leaves future SMS exports. It tells the SMS app (`POST /api/bridge/podio-created`) so the Slack thread gets the link.
 
@@ -21,8 +22,8 @@ Seller Contact, Lead Manager (Tom ACQ), Lead Source (4Return - County Leads APP)
 Property Address Map, Date Lead Came In (time of the last reply, Miami time), Bedroom/Bathroom count, SqFt, Property Type,
 Years Owned (last sale), owner/tenant/vacant, Property Paid off?, Mortgage Amount, Property Value (TotalView) (DealMachine
 estimate, so Podio's Avg Value and Quick Offer Range calculate), County, ++APN, List Type (the list the number was exported
-in), Motivation (motivators + why this lead), Miscellaneous Notes (value/equity/loan, back taxes, last sale, owner of record,
-Leads link).
+in), Motivation (motivators + why this lead), Miscellaneous Notes (value/equity/loan, back taxes, last sale, owner of record;
+no Leads link or data-source labels: Home Detroit doesn't use Leads).
 
 Fields are matched by **label**, values converted by field type (category: by option text; contact: workspace member by
 name; app: referenced item by title). Anything that cannot be filled is listed on the result page, never guessed.

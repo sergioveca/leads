@@ -34,6 +34,7 @@ $long = ['motivation' => 4, 'notes' => 6, 'reply' => 4];
 <?php elseif (count($choices) > 1): ?>
 <form method="get" action="/podio/new" class="filters card">
   <input type="hidden" name="phone" value="<?= e($draft['phone']) ?>">
+  <?php if (($_GET['reply'] ?? '') !== ''): ?><input type="hidden" name="reply" value="<?= e((string)$_GET['reply']) ?>"><?php endif; ?>
   <label style="flex:1">This owner has <?= count($choices) ?> properties in Leads. Which one did they reply about?
     <select name="pid" onchange="this.form.submit()"><?php foreach ($choices as $c): ?>
       <option value="<?= e($c['parcel_id']) ?>" <?= $c['parcel_id'] === $draft['parcel_id'] ? 'selected' : '' ?>><?= e(\Leads\Exports::fullAddress($c)) ?> · score <?= (int)$c['score'] ?></option>

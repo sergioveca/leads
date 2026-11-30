@@ -82,7 +82,7 @@ final class PodioSeller
      * @param array $messages SMS thread (direction, body, created_at) from the SMS app
      * @return array{draft:array, choices:array, pushed:?array, messages:array}
      */
-    public static function draft(string $phone10, ?string $pid = null, string $addressHint = '', array $messages = []): array
+    public static function draft(string $phone10, ?string $pid = null, string $addressHint = '', array $messages = [], string $slackReply = ''): array
     {
         $choices = self::properties($phone10);
         $p = null;
@@ -97,7 +97,10 @@ final class PodioSeller
         $inbound = array_values(array_filter($messages, static fn($m) => ($m['direction'] ?? '') === 'inbound' && trim((string)($m['body'] ?? '')) !== ''));
         $lastIn = $inbound ? end($inbound) : null;
         $d = ['phone' => $phone10, 'parcel_id' => $p['parcel_id'] ?? ''];
-        $d['reply'] = implode("\n", array_map(static fn($m) => 'Reply: "' . trim((string)$m['body']) . '"', $inbound));
+        // comment = the seller's reply: from the Slack card when the button carries it, else the SMS app history
+        $slackReply = trim(mb_substr(trim($slackReply, " \t\n\r\0\x0B\"“”"), 0, 1000));
+        $d['reply'] = $slackReply !== '' ? '"' . $slackReply . '"'
+            : implode("\n", array_map(static fn($m) => '"' . trim((string)$m['body']) . '"', $inbound));
         $d['lead_came_in'] = $lastIn ? date('Y-m-d H:i', (int)strtotime($lastIn['created_at'] . ' UTC')) : date('Y-m-d H:i');
         if (!$p) {
             $d['name'] = '';
@@ -134,10 +137,8 @@ final class PodioSeller
             $listTypes['Negative Equity'] = true;
         }
         $leadsList = (string)(Db::val('SELECT c.name FROM campaign_numbers cn JOIN campaigns c ON c.id = cn.campaign_id WHERE cn.phone = ? ORDER BY c.created_at DESC, c.id DESC LIMIT 1', [$phone10]) ?? '');
-        $base = 'https://leads.4-return.com';
         $notes = array_filter([
-            '4Return Leads score ' . (int)$p['score'] . ': ' . $base . '/lead?id=' . rawurlencode((string)$p['parcel_id']),
-            $p['dm_estimated_value'] !== null ? 'Est. value ' . $money($p['dm_estimated_value']) . ($p['dm_equity_pct'] !== null ? ' · equity ' . (int)$p['dm_equity_pct'] . '%' : '') . ($loan !== null ? ' · loan ' . $money($loan) : '') . ' (DealMachine)' : null,
+            $p['dm_estimated_value'] !== null ? 'Est. value ' . $money($p['dm_estimated_value']) . ($p['dm_equity_pct'] !== null ? ' · equity ' . (int)$p['dm_equity_pct'] . '%' : '') . ($loan !== null ? ' · loan ' . $money($loan) : '') : null,
             $backTaxes > 0 ? 'Back taxes owed: ' . $money($backTaxes) : null,
             $leadsList !== '' ? 'SMS campaign: ' . $leadsList : null,
             $p['sale_date'] ? 'Last sale: ' . $p['sale_date'] . ($years !== '' ? " ($years years ago)" : '') . ($p['sale_price'] ? ' for ' . $money($p['sale_price']) : '') : null,
