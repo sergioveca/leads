@@ -329,7 +329,8 @@ try {
 // ---------------------------------------------------------------- Campaigns (every SMS export is a saved batch)
 $texted = static fn(array $in): int => (int)Db::val('SELECT COUNT(*) FROM properties p WHERE ' . LeadQuery::where(LeadQuery::filters($in + ['view' => 'all', 'status' => 'any', 'min' => 0, 'q' => 'TEST T-']))[0],
     LeadQuery::where(LeadQuery::filters($in + ['view' => 'all', 'status' => 'any', 'min' => 0, 'q' => 'TEST T-']))[1]);
-check($texted(['traced' => 'ready']) === 2 && $texted(['texted' => 'never']) >= 2 && $texted(['texted' => 'any']) === 0, 'before any campaign: both Mary Jones properties are traced and not texted');
+$neverBefore = $texted(['texted' => 'never']);
+check($texted(['traced' => 'ready']) === 2 && $neverBefore >= 2 && $texted(['texted' => 'any']) === 0, 'before any campaign: both Mary Jones properties are traced and not texted');
 $pv = Campaigns::preview($fx, $admin, 'https://leads.test');
 check($pv['new_numbers'] === 1 && $pv['texted_numbers'] === 0, 'campaign preview: 1 new number, none texted: ' . json_encode($pv));
 $camp = Campaigns::create($fx, $admin, '', 'Hot leads: individuals, houses (score 70+)', false, 'https://leads.test');
@@ -339,7 +340,7 @@ check(\Leads\Exports::smsRows($fx, $admin, 'https://leads.test', 20000, true)[0]
 $again = Campaigns::create($fx, $admin, 'Follow-up', 'x', false, 'https://leads.test');
 check($again['numbers'] === 0, 'second campaign without follow-up has no numbers');
 Db::run('DELETE FROM campaigns WHERE id = ?', [$again['id']]);
-check($texted(['texted' => 'any']) === 2 && $texted(['texted' => (string)$camp['id']]) === 2 && $texted(['texted' => 'never']) === 0 && $texted(['traced' => 'ready']) === 0, 'Texted filters: any / this campaign / never; traced-not-texted is now empty');
+check($texted(['texted' => 'any']) === 2 && $texted(['texted' => (string)$camp['id']]) === 2 && $texted(['texted' => 'never']) === $neverBefore - 2 && $texted(['traced' => 'ready']) === 0, 'Texted filters: any / this campaign / never; traced-not-texted is now empty');
 check(count(Campaigns::rows($camp['id'], $admin, 'https://leads.test')) === 1 && count(Campaigns::leads($camp['id'])) === 2, 'campaign CSV re-download and its lead list');
 check((Campaigns::forPhones(['3135550001', '3135559999'])['3135550001']['id'] ?? 0) === $camp['id'] && count(Campaigns::forPhones(['3135550001', '3135559999'])) === 1, 'lead page shows which campaign a number was texted in');
 check(str_contains(PodioSeller::draft('3135550001', null, '', [])['draft']['notes'], 'SMS campaign: Hot leads: individuals, houses (score 70+)'), 'Podio notes name the SMS campaign');
