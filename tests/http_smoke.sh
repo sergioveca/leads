@@ -73,7 +73,8 @@ page "/leads" "Export for SMS"
 page "/campaigns/new?view=all&status=any&min=0" "Create campaign &amp; download CSV"
 page /campaigns "Skip trace runs"
 page "/leads?traced=ready&min=0" "Traced, not texted yet"
-page "/leads?texted=never" "Never texted"
+page "/leads" "Hide leads already in a campaign"
+page "/leads?status=any&texted=never" "Not in a campaign yet"
 CID=$(cat storage/cache/smoke_campaign.txt 2>/dev/null || echo 1)
 page "/campaign?id=$CID" "Download CSV"
 curl -sS -b "$JAR" -o "$JAR.csv" "$BASE/campaign.csv?id=$CID"; HDR=$(head -1 "$JAR.csv")

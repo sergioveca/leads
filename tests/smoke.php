@@ -344,7 +344,18 @@ check($texted(['texted' => 'any']) === 2 && $texted(['texted' => (string)$camp['
 check(count(Campaigns::rows($camp['id'], $admin, 'https://leads.test')) === 1 && count(Campaigns::leads($camp['id'])) === 2, 'campaign CSV re-download and its lead list');
 check((Campaigns::forPhones(['3135550001', '3135559999'])['3135550001']['id'] ?? 0) === $camp['id'] && count(Campaigns::forPhones(['3135550001', '3135559999'])) === 1, 'lead page shows which campaign a number was texted in');
 check(str_contains(PodioSeller::draft('3135550001', null, '', [])['draft']['notes'], 'SMS campaign: Hot leads: individuals, houses (score 70+)'), 'Podio notes name the SMS campaign');
-check(\Leads\Lists::describe(LeadQuery::filters(['texted' => 'never', 'traced' => 'ready'])) === 'Score 50+ · Traced, not texted yet · Never texted' && LeadQuery::filters(['texted' => 'x1'])['texted'] === '', 'texted filter is described and validated');
+check(\Leads\Lists::describe(LeadQuery::filters(['texted' => 'never', 'traced' => 'ready'])) === 'Score 50+ · Traced, not texted yet · Not in a campaign yet' && LeadQuery::filters(['texted' => 'x1', 'view' => 'all'])['texted'] === '', 'texted filter is described and validated');
+// pulling new leads hides leads already in a campaign by default; pipeline/delivered/all views don't
+check(LeadQuery::filters([])['texted'] === 'never' && LeadQuery::filters(['texted' => ''])['texted'] === 'never' && LeadQuery::filters(['status' => 'contacted'])['texted'] === ''
+    && LeadQuery::filters(['view' => 'delivered'])['texted'] === '' && LeadQuery::filters(['texted' => 'all'])['texted'] === 'all', 'campaign filter defaults: hide in the open working pool only');
+check(\Leads\Lists::query(LeadQuery::filters([])) === '' && \Leads\Lists::query(LeadQuery::filters(['texted' => 'all'])) === 'texted=all'
+    && \Leads\Lists::query(LeadQuery::filters(['texted' => 'never', 'status' => 'contacted'])) === 'texted=never&status=contacted', 'campaign filter round-trips through saved-list queries');
+check($texted(['texted' => 'all']) === $texted([]), '"Show them too" applies no campaign filter');
+// a property whose owner's number was texted (about another property) counts as in a campaign
+$cnRows = Db::all('SELECT campaign_id, phone, parcel_id FROM campaign_numbers WHERE campaign_id = ? ORDER BY parcel_id', [$camp['id']]);
+Db::run('DELETE FROM campaign_numbers WHERE campaign_id = ? AND parcel_id = ?', [$camp['id'], $cnRows[1]['parcel_id']]);
+check($texted(['texted' => 'never']) === $neverBefore - 2, "owner's texted number hides their other property too (" . $texted(['texted' => 'never']) . ' vs ' . ($neverBefore - 2) . ')');
+Db::run('INSERT INTO campaign_numbers (campaign_id, phone, parcel_id) VALUES (?, ?, ?)', [$cnRows[1]['campaign_id'], $cnRows[1]['phone'], $cnRows[1]['parcel_id']]);
 // back-fill from the old export log (migration 008)
 Db::run("INSERT INTO sms_export_log (phone, parcel_id, list_name, exported_at) VALUES ('3135557777', 'T-ESTATE.', 'Old list', '2026-11-25 20:00:00')");
 $mig = array_slice(array_values(array_filter(array_map('trim', explode(";\n", str_replace("\r\n", "\n", (string)preg_replace('/^\s*--.*$/m', '', (string)file_get_contents(LEADS_ROOT . '/migrations/008_campaigns.sql'))))))), -2);

@@ -16,6 +16,7 @@ final class Lists
             }
         }
         $defaults = LeadQuery::filters(['view' => $f['view']]);
+        $defaults['texted'] = LeadQuery::defaultTexted($f['view'], $f['status']);
         foreach (['q', 'min', 'stack', 'ptype', 'county', 'muni', 'traced', 'texted', 'zip', 'status', 'view', 'client', 'sort'] as $k) {
             if ($f[$k] !== $defaults[$k] && $f[$k] !== '' && $f[$k] !== 0) {
                 $q[$k] = $f[$k];
@@ -121,9 +122,9 @@ final class Lists
         if ($f['traced'] === 'ready') {
             $parts[] = 'Traced, not texted yet';
         }
-        if ($f['texted'] !== '') {
+        if ($f['texted'] !== '' && $f['texted'] !== 'all') {
             $parts[] = match ($f['texted']) {
-                'never' => 'Never texted',
+                'never' => 'Not in a campaign yet',
                 'any' => 'Texted',
                 default => 'Texted in campaign ' . (string)(Db::val('SELECT name FROM campaigns WHERE id = ?', [(int)$f['texted']]) ?? '#' . $f['texted']),
             };

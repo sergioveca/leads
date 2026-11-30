@@ -32,6 +32,8 @@ final class LeadQuery
         $any = $keys($in['any'] ?? []);
         $none = $keys($in['none'] ?? []);
         $stack = max(0, min(6, (int)($in['stack'] ?? 0)));
+        $status = ($status === 'any' || $status === 'open' || isset(Pipeline::STATUSES[$status])) ? $status : 'open';
+        $texted = (string)($in['texted'] ?? '');
         return [
             'q' => trim((string)($in['q'] ?? '')),
             'min' => ($in['min'] ?? '') === '' ? self::defaultMin($view, (bool)($all || $any || $none || $stack > 0)) : max(0, min(100, (int)$in['min'])),
@@ -43,11 +45,11 @@ final class LeadQuery
             'muni' => trim((string)($in['muni'] ?? '')),
             'county' => in_array(strtoupper((string)($in['county'] ?? '')), ['WAYNE', 'MACOMB'], true) ? strtoupper((string)$in['county']) : '',
             'traced' => in_array($in['traced'] ?? '', ['yes', 'no', 'phone', 'ready'], true) ? $in['traced'] : '',
-            // SMS campaigns: never / any / one campaign id
-            'texted' => (in_array($in['texted'] ?? '', ['never', 'any'], true) || (ctype_digit((string)($in['texted'] ?? '')) && (int)$in['texted'] > 0))
-                ? (string)$in['texted'] : '',
+            // SMS campaigns: never / any / all (no filter) / one campaign id; empty = the view's default (defaultTexted)
+            'texted' => (in_array($texted, ['never', 'any', 'all'], true) || (ctype_digit($texted) && (int)$texted > 0))
+                ? $texted : self::defaultTexted($view, $status),
             'zip' => preg_replace('/\D/', '', (string)($in['zip'] ?? '')) ?? '',
-            'status' => ($status === 'any' || $status === 'open' || isset(Pipeline::STATUSES[$status])) ? $status : 'open',
+            'status' => $status,
             'view' => $view,
             'client' => max(0, (int)($in['client'] ?? 0)),
             'sort' => in_array($in['sort'] ?? '', ['score', 'equity', 'recent', 'address', 'delivered', 'status'], true) ? $in['sort'] : 'score',
@@ -61,6 +63,15 @@ final class LeadQuery
     public static function defaultMin(string $view, bool $hasMotivators): int
     {
         return ($view === 'delivered' || $hasMotivators) ? 0 : 50;
+    }
+
+    /**
+     * Campaign filter when none is given: pulling new leads (working pool, open) hides everything already in an
+     * SMS campaign ('never'); the delivered/all views and a chosen pipeline status show texted leads too ('').
+     */
+    public static function defaultTexted(string $view, string $status): string
+    {
+        return ($view === 'pool' && $status === 'open') ? 'never' : '';
     }
 
     /**
@@ -174,11 +185,15 @@ final class LeadQuery
                       AND NOT EXISTS (SELECT 1 FROM podio_pushes ppr WHERE ppr.phone = ph.number))
                     AND NOT EXISTS (SELECT 1 FROM campaign_numbers cnp WHERE cnp.parcel_id = p.parcel_id)";
         }
+        // in a campaign = the property was texted, or one of its owner's numbers was texted (about any property)
+        $inCampaign = 'EXISTS (SELECT 1 FROM campaign_numbers cnt WHERE cnt.parcel_id = p.parcel_id)
+            OR EXISTS (SELECT 1 FROM contacts ctt JOIN phones pht ON pht.contact_id = ctt.id JOIN campaign_numbers cnt2 ON cnt2.phone = pht.number
+                       WHERE ctt.parcel_id = p.parcel_id)';
         if ($f['texted'] === 'never') {
-            $w[] = 'NOT EXISTS (SELECT 1 FROM campaign_numbers cnt WHERE cnt.parcel_id = p.parcel_id)';
+            $w[] = "NOT ($inCampaign)";
         } elseif ($f['texted'] === 'any') {
-            $w[] = 'EXISTS (SELECT 1 FROM campaign_numbers cnt WHERE cnt.parcel_id = p.parcel_id)';
-        } elseif ($f['texted'] !== '') {
+            $w[] = "($inCampaign)";
+        } elseif ($f['texted'] !== '' && $f['texted'] !== 'all') {
             $w[] = 'EXISTS (SELECT 1 FROM campaign_numbers cnt WHERE cnt.parcel_id = p.parcel_id AND cnt.campaign_id = ?)';
             $p[] = (int)$f['texted'];
         }

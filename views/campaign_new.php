@@ -11,7 +11,8 @@ parse_str($qs, $arr);
 <div class="card">
   <dl class="kv">
     <dt>New numbers to text</dt><dd><b><?= number_format($preview['new_numbers']) ?></b> <span class="mute">for <?= number_format($preview['new_properties']) ?> propert<?= $preview['new_properties'] === 1 ? 'y' : 'ies' ?></span></dd>
-    <dt>Already texted</dt><dd><?= number_format($preview['texted_numbers']) ?> <span class="mute small">left out unless you tick the box below (follow-up)</span></dd>
+    <dt>Already texted</dt><dd><?= number_format($preview['texted_numbers']) ?> <span class="mute small">left out unless you tick the box below (follow-up)</span>
+      <?php if ($f['texted'] === 'never'): ?><div class="mute small">Leads already in a campaign are hidden by these filters. For a follow-up, open the earlier campaign and use "Open these leads on the Leads page".</div><?php endif; ?></dd>
   </dl>
   <p class="mute small">Only textable mobiles: wireless, not DNC, not opted out, not already sent to Podio. Text 9 a.m.–9 p.m. Eastern only.</p>
   <?php if ($preview['new_numbers'] === 0 && $preview['texted_numbers'] === 0): ?>

@@ -110,10 +110,16 @@ $sugNow = isset($_GET['s'], $sugs[(string)$_GET['s']]) ? (string)$_GET['s'] : ''
         <option value="no" <?= $f['traced'] === 'no' ? 'selected' : '' ?>>Not traced yet</option>
         <option value="ready" <?= $f['traced'] === 'ready' ? 'selected' : '' ?>>Traced, not texted yet</option>
       </select></label>
-      <label>Texted<select name="texted">
-        <option value="">Any</option>
-        <option value="never" <?= $f['texted'] === 'never' ? 'selected' : '' ?>>Never texted</option>
-        <option value="any" <?= $f['texted'] === 'any' ? 'selected' : '' ?>>Texted (any campaign)</option>
+      <?php $txDefault = \Leads\LeadQuery::defaultTexted($f['view'], $f['status']); ?>
+      <label title="A lead is in a campaign when the property, or any number of its owner, was in an SMS export">Campaigns<select name="texted">
+        <?php if ($txDefault === 'never'): ?>
+        <option value="" <?= $f['texted'] === 'never' ? 'selected' : '' ?>>Hide leads already in a campaign</option>
+        <option value="all" <?= $f['texted'] === 'all' ? 'selected' : '' ?>>Show them too</option>
+        <?php else: ?>
+        <option value="" <?= in_array($f['texted'], ['', 'all'], true) ? 'selected' : '' ?>>Any</option>
+        <option value="never" <?= $f['texted'] === 'never' ? 'selected' : '' ?>>Not in a campaign yet</option>
+        <?php endif; ?>
+        <option value="any" <?= $f['texted'] === 'any' ? 'selected' : '' ?>>Only leads in a campaign</option>
         <?php foreach ($campaignOptions as $co): ?><option value="<?= (int)$co['id'] ?>" <?= $f['texted'] === (string)$co['id'] ? 'selected' : '' ?>>In: <?= e(mb_strimwidth($co['name'], 0, 50, '…')) ?></option><?php endforeach; ?>
       </select></label>
       <label>Sort<select name="sort">

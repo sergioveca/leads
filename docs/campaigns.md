@@ -19,8 +19,13 @@ and new exports don't mix with earlier ones.
 - Only textable mobiles: wireless, not DNC, not opted out, not already sent to Podio.
 - One row per number. When the same person owns several leads, one text covers them all, and every one of
   those properties is recorded as texted in the campaign.
-- "Texted" is per property on the Leads page (filter **Texted**: never / any / one campaign, and a "Texted Nov 25"
-  chip) and per number on the lead page ("Texted Nov 25", links to the campaign).
+- **Pulling new leads hides leads already in a campaign** (since v1.9.1): in the working pool with open statuses,
+  the Leads page, saved lists, suggestions, counts and new campaigns leave out any property that was in a campaign,
+  or whose owner has a number that was texted (about any property). Leads page filter **Campaigns**:
+  "Hide leads already in a campaign" (default) / "Show them too" / "Only leads in a campaign" / one campaign.
+  Delivered and All views, and a chosen pipeline status (e.g. Contacted), show texted leads by default.
+  Follow-ups: open the earlier campaign → "Open these leads on the Leads page" → Export for SMS with the box ticked.
+- A "Texted Nov 25" chip on the Leads page, and per number on the lead page ("Texted Nov 25", links to the campaign).
 - A campaign's CSV is rebuilt from current lead data when downloaded again; opted-out numbers are removed.
 - Podio notes name the SMS campaign the number was texted in.
 - The exports from before Campaigns (Nov 25, 2026) are the first campaign, "SMS exports before Campaigns".
@@ -29,4 +34,4 @@ and new exports don't mix with earlier ones.
 `campaigns` (name, source, filters JSON, counts, client_id for future clients) and
 `campaign_numbers (campaign_id, phone, parcel_id)`, migration 008. `sms_export_log` is kept as history only.
 Code: `src/Campaigns.php`, `Exports::smsRows($f, $user, $base, $limit, $skipTexted, $campaignId)`,
-`LeadQuery` filters `texted` and `traced=ready`.
+`LeadQuery` filters `texted` (default `LeadQuery::defaultTexted`) and `traced=ready`.
