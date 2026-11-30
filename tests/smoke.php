@@ -368,6 +368,8 @@ Db::run('DELETE FROM campaign_numbers WHERE campaign_id = ?', [$old['id']]);
 Db::run('DELETE FROM campaigns WHERE id = ?', [$old['id']]);
 Db::run('DELETE FROM sms_export_log');
 file_put_contents(LEADS_ROOT . '/storage/cache/smoke_campaign.txt', (string)$camp['id']);
+// the HTTP checks run the cron, whose live Detroit parcel sync would exclude these made-up parcels ("not in the parcel file")
+Db::run("UPDATE properties SET parcel_synced_at = UTC_TIMESTAMP() WHERE parcel_id LIKE 'T-%'");
 Db::run("INSERT INTO podio_pushes (parcel_id, phone, seller_url, created_at) VALUES ('T-ESTATE.', '3135550001', 'https://podio.com/x', UTC_TIMESTAMP())");
 [$smsRows] = \Leads\Exports::smsRows($fx, $admin, 'https://leads.test');
 check($smsRows === [] && PodioSeller::draft('3135550001')['pushed'] !== null, 'a number sent to Podio leaves future SMS exports and shows as already sent');
