@@ -39,6 +39,30 @@ final class SkipTrace
         return (int)Db::val($sql, $params);
     }
 
+    /**
+     * Trace result in plain words, e.g. "sent 12 of 38 leads to DealMachine: 3 matched, 5 textable mobiles, 6 credits.
+     * 26 were traced in the last 90 days (skipped, free)."
+     */
+    public static function plainMessage(array $r, int $selected, array $ids): string
+    {
+        if (isset($r['message']) && (int)$r['submitted'] === 0 && str_starts_with((string)$r['message'], 'Monthly credit cap')) {
+            return (string)$r['message'];
+        }
+        $mobiles = 0;
+        if ($ids) {
+            $in = implode(',', array_fill(0, count($ids), '?'));
+            $mobiles = (int)Db::val(
+                "SELECT COUNT(DISTINCT ph.number) FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number
+                 WHERE c.parcel_id IN ($in) AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0 AND o.id IS NULL",
+                array_values($ids)
+            );
+        }
+        $skipped = max(0, $selected - (int)$r['submitted']);
+        return sprintf('sent %d of %d lead%s to DealMachine: %d matched, %d textable mobile%s, %d credit%s.',
+                (int)$r['submitted'], $selected, $selected === 1 ? '' : 's', (int)$r['matched'], $mobiles, $mobiles === 1 ? '' : 's', (int)$r['credits'], (int)$r['credits'] === 1 ? '' : 's')
+            . ($skipped ? " $skipped " . ($skipped === 1 ? 'was' : 'were') . ' traced in the last 90 days (skipped, free).' : '');
+    }
+
     public static function monthlyCap(?int $clientId): int
     {
         if ($clientId) {

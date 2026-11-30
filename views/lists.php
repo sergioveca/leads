@@ -1,6 +1,7 @@
 <?php use Leads\Lists; ?>
 <h1>Saved lists</h1>
-<p class="mute" style="margin-top:-8px">Each list is a saved combination of motivators and filters. Open one to see the leads, change the filters, or export it for mail, calls or a client. <b>New</b> = leads that appeared since the list was last exported.</p>
+<p class="mute" style="margin-top:-8px">Each list is a saved combination of motivators and filters. Open one to see the leads, change the filters, or export it for mail, calls or a client. <b>Add to campaign</b> puts its leads into an SMS campaign draft (you can add several lists to one draft).
+  <b>New</b> = leads that appeared since the list was last exported.</p>
 <div class="card">
   <table>
     <tr><th>List</th><th class="right">Leads</th><th class="right">New</th><th class="hide-sm">Last export</th><th></th></tr>
@@ -13,6 +14,10 @@
       <td class="right"><?= (int)$l['last_new'] > 0 ? '<span class="chip okc">+' . number_format((int)$l['last_new']) . '</span>' : '<span class="mute">0</span>' ?></td>
       <td class="small nowrap hide-sm"><?= e(when($l['last_exported_at'], 'M j, Y')) ?></td>
       <td class="nowrap">
+        <form method="post" action="/campaigns/add" style="display:inline"><?= csrf_field() ?>
+          <input type="hidden" name="scope" value="all"><input type="hidden" name="query" value="<?= e(Lists::query($f)) ?>">
+          <input type="hidden" name="list" value="<?= (int)$l['id'] ?>"><input type="hidden" name="back" value="/lists">
+          <button title="Put this list's leads (not in a campaign yet) into an SMS campaign draft; skip trace and export from there">Add to campaign</button></form>
         <a class="btn secondary" href="/leads?<?= e($q) ?>">Open</a>
         <a class="btn secondary" href="/export.csv?<?= e($q) ?>">Export CSV</a>
         <?php if ($isAdmin): ?><form method="post" action="/lists/delete" style="display:inline" onsubmit="return confirm('Delete this list? The leads are not affected.')"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$l['id'] ?>"><button class="link small">Delete</button></form><?php endif; ?>

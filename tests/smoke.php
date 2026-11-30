@@ -377,6 +377,39 @@ Db::run("INSERT INTO podio_pushes (parcel_id, phone, seller_url, created_at) VAL
 check($smsRows === [] && PodioSeller::draft('3135550001')['pushed'] !== null, 'a number sent to Podio leaves future SMS exports and shows as already sent');
 Db::run("DELETE FROM podio_pushes");
 
+// ---------------------------------------------------------------- Draft campaigns (fill from lists, trace, send once)
+$freshQ = LeadQuery::where(LeadQuery::filters(['view' => 'all', 'status' => 'any', 'min' => 0, 'q' => 'TEST T-', 'texted' => 'never']));
+$fresh = (string)Db::val("SELECT p.parcel_id FROM properties p WHERE {$freshQ[0]} AND p.parcel_id NOT IN (SELECT parcel_id FROM contacts) ORDER BY p.parcel_id LIMIT 1", $freshQ[1]);
+check($fresh !== '', 'a test lead not in any campaign for the draft tests');
+$neverD = $texted(['texted' => 'never']);
+$dId = Campaigns::createDraft('', 'Stacked distress (3+)', $admin);
+$dc = Campaigns::find($dId);
+check($dc['status'] === 'draft' && str_starts_with((string)$dc['name'], 'Stacked distress (3+) · ') && in_array($dId, array_map('intval', array_column(Campaigns::drafts(), 'id')), true), 'new draft with a default name, listed as a draft');
+$a1 = Campaigns::add($dId, [$fresh, 'T-ESTATE.'], $admin);
+$a2 = Campaigns::add($dId, [$fresh], $admin);
+check($a1 === ['added' => 1, 'here' => 0, 'elsewhere' => 1] && $a2 === ['added' => 0, 'here' => 1, 'elsewhere' => 0], 'add to draft: leads already texted are left out, repeats counted: ' . json_encode([$a1, $a2]));
+check($texted(['texted' => 'never']) === $neverD - 1 && $texted(['texted' => (string)$dId]) === 1, 'a lead in a draft is hidden from new pulls and shows under its campaign');
+$c0 = Campaigns::draftCounts($dId, $admin, 'https://leads.test');
+check($c0['leads'] === 1 && $c0['ready_numbers'] === 0 && $c0['ready_leads'] === 0, 'draft counts before tracing: ' . json_encode($c0));
+check(Campaigns::send($dId, $admin, 'https://leads.test')['numbers'] === 0 && Campaigns::find($dId)['status'] === 'draft', 'a draft with nothing to text stays a draft');
+// "traced": a new owner mobile for the fresh lead
+$addContact($fresh, 'Pat', 'Doe', [['3135550077', 'wireless', 0], ['3135550078', 'landline', 0]]);
+Db::run('UPDATE properties SET traced_at = UTC_TIMESTAMP(), dm_matched = 1 WHERE parcel_id = ?', [$fresh]);
+$c1 = Campaigns::draftCounts($dId, $admin, 'https://leads.test');
+check($c1['ready_leads'] === 1 && $c1['ready_numbers'] === 1 && $c1['untraced'] === 0 && $c1['no_mobile'] === 0 && Campaigns::untraced($dId) === [], 'draft counts after tracing: ' . json_encode($c1));
+check(str_contains(\Leads\SkipTrace::plainMessage(['submitted' => 1, 'matched' => 1, 'credits' => 2, 'message' => ''], 3, [$fresh]), 'sent 1 of 3 leads to DealMachine: 1 matched, 1 textable mobile, 2 credits. 2 were traced in the last 90 days (skipped, free).'), 'skip trace result in plain words');
+$sent = Campaigns::send($dId, $admin, 'https://leads.test');
+check($sent === ['numbers' => 1, 'properties' => 1] && Campaigns::find($dId)['status'] === 'sent' && Campaigns::find($dId)['sent_at'] !== null
+    && count(Campaigns::rows($dId, $admin, 'https://leads.test')) === 1, 'sending a draft records its numbers, marks it sent, CSV has the row: ' . json_encode($sent));
+check(Campaigns::deleteDraft($dId) === false && Campaigns::add($dId, [], $admin)['added'] === 0, 'a sent campaign cannot be deleted as a draft');
+$d2 = Campaigns::createDraft('Throwaway', 'x', $admin);
+Campaigns::add($d2, ['T-RENT-BAD.', $fresh], $admin);
+check((int)Db::val('SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?', [$d2]) === 0, 'leads in a sent campaign are not added to another draft');
+Db::run("INSERT INTO campaign_leads (campaign_id, parcel_id, added_at) VALUES (?, 'T-RENT-BAD.', UTC_TIMESTAMP())", [$d2]);
+Campaigns::remove($d2, 'T-RENT-BAD.');
+check((int)Db::val('SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?', [$d2]) === 0 && Campaigns::deleteDraft($d2) && !Campaigns::find($d2), 'remove a lead from a draft; delete a draft');
+file_put_contents(LEADS_ROOT . '/storage/cache/smoke_draft_lead.txt', $fresh);
+
 // ---------------------------------------------------------------- Macomb county list
 // real Macomb BSA ids (from the Dec 2025 notice); tests/sources_live.php syncs their owners from the county layer
 $mfile = LEADS_ROOT . '/data/treasurer/macomb_forfeited_2099.csv';

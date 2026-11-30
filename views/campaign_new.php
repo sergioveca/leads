@@ -24,7 +24,7 @@ parse_str($qs, $arr);
     <?php if ($list): ?><input type="hidden" name="list" value="<?= (int)$list['id'] ?>"><?php endif; ?>
     <?php if ($sug !== ''): ?><input type="hidden" name="s" value="<?= e($sug) ?>"><?php endif; ?>
     <label style="flex:1">Campaign name<input type="text" name="name" value="<?= e(\Leads\Campaigns::defaultName($source)) ?>" maxlength="120" style="width:100%"></label>
-    <label style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" name="include_texted" value="1"> Include numbers already texted (follow-up)</label>
+    <label style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" name="include_texted" value="1" <?= ctype_digit($f['texted']) ? 'checked' : '' ?>> Include numbers already texted (follow-up)</label>
     <button>Create campaign &amp; download CSV</button>
   </form>
 </div>

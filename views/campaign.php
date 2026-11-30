@@ -11,6 +11,7 @@
   <p class="actions">
     <a class="btn" id="dl" href="/campaign.csv?id=<?= $cid ?>">Download CSV</a>
     <a class="btn secondary" href="/leads?texted=<?= $cid ?>&amp;min=0&amp;status=any&amp;view=all">Open these leads on the Leads page</a>
+    <a class="btn secondary" href="/campaigns/new?texted=<?= $cid ?>&amp;min=0&amp;status=any&amp;view=all" title="Text these numbers again: a new campaign with the box &quot;Include numbers already texted&quot; ticked">Follow-up SMS</a>
   </p>
   <form method="post" action="/campaign/rename" class="filters">
     <?= csrf_field() ?><input type="hidden" name="id" value="<?= $cid ?>">

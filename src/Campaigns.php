@@ -36,24 +36,164 @@ final class Campaigns
     {
         [$rows] = Exports::smsRows($f, $user, $baseUrl, 20000, !$includeTexted);
         $name = trim($name) !== '' ? mb_substr(trim($name), 0, 120) : self::defaultName($source);
+        $pairs = self::pairs($rows); // one text per number covers the owner's other properties too
+        $properties = count(array_unique(array_column($rows, 'parcel_id')));
+        Db::run(
+            "INSERT INTO campaigns (client_id, name, status, source, filters, properties, numbers, created_by, created_at, sent_at) VALUES (?, ?, 'sent', ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())",
+            [$user['client_id'] ?? null, $name, mb_substr($source, 0, 255), json_encode($f), $properties, count($rows), $user['id'] ?? null]
+        );
+        $id = (int)Db::pdo()->lastInsertId();
+        self::recordNumbers($id, $pairs);
+        return ['id' => $id, 'numbers' => count($rows), 'properties' => $properties];
+    }
+
+    /** (phone, parcel) pairs of SMS rows, including the owner's other parcels covered by the same text. */
+    private static function pairs(array $rows): array
+    {
         $pairs = [];
         foreach ($rows as $r) {
             $pairs[$r['phone'] . '|' . $r['parcel_id']] = ['phone' => $r['phone'], 'parcel_id' => $r['parcel_id']];
-            // one text per number covers the owner's other properties too: count them as texted
             foreach (self::otherParcels($r) as $pid) {
                 $pairs[$r['phone'] . '|' . $pid] = ['phone' => $r['phone'], 'parcel_id' => $pid];
             }
         }
-        $properties = count(array_unique(array_column($rows, 'parcel_id')));
-        Db::run(
-            'INSERT INTO campaigns (client_id, name, source, filters, properties, numbers, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
-            [$user['client_id'] ?? null, $name, mb_substr($source, 0, 255), json_encode($f), $properties, count($rows), $user['id'] ?? null]
-        );
-        $id = (int)Db::pdo()->lastInsertId();
+        return $pairs;
+    }
+
+    private static function recordNumbers(int $id, array $pairs): void
+    {
         foreach (array_chunk(array_values($pairs), 500) as $chunk) {
             Db::upsert('campaign_numbers', array_map(static fn($p) => ['campaign_id' => $id] + $p, $chunk), []);
         }
-        return ['id' => $id, 'numbers' => count($rows), 'properties' => $properties];
+    }
+
+    // ------------------------------------------------------------------ drafts: fill from lists, trace, send once
+
+    /** @return array<int,array{id:int,name:string,leads:int}> open drafts, newest first */
+    public static function drafts(): array
+    {
+        return Db::all("SELECT c.id, c.name, (SELECT COUNT(*) FROM campaign_leads cl WHERE cl.campaign_id = c.id) AS leads
+                        FROM campaigns c WHERE c.status = 'draft' ORDER BY c.created_at DESC, c.id DESC");
+    }
+
+    public static function createDraft(string $name, string $source, array $user): int
+    {
+        $name = trim($name) !== '' ? mb_substr(trim($name), 0, 120) : self::defaultName($source);
+        Db::run(
+            "INSERT INTO campaigns (client_id, name, status, source, created_by, created_at) VALUES (?, ?, 'draft', ?, ?, UTC_TIMESTAMP())",
+            [$user['client_id'] ?? null, $name, mb_substr($source, 0, 255), $user['id'] ?? null]
+        );
+        return (int)Db::pdo()->lastInsertId();
+    }
+
+    /**
+     * Adds leads to a draft. Leads already in this or another campaign (added or texted) are left out.
+     *
+     * @return array{added:int, here:int, elsewhere:int}
+     */
+    public static function add(int $id, array $pids, array $user): array
+    {
+        $pids = array_values(array_unique(array_map('strval', $pids)));
+        if (!$pids) {
+            return ['added' => 0, 'here' => 0, 'elsewhere' => 0];
+        }
+        $in = implode(',', array_fill(0, count($pids), '?'));
+        $here = array_column(Db::all("SELECT parcel_id FROM campaign_leads WHERE campaign_id = ? AND parcel_id IN ($in)", [$id, ...$pids]), 'parcel_id');
+        $elsewhere = array_column(Db::all(
+            "SELECT parcel_id FROM campaign_leads WHERE campaign_id <> ? AND parcel_id IN ($in)
+             UNION SELECT parcel_id FROM campaign_numbers WHERE parcel_id IN ($in)",
+            [$id, ...$pids, ...$pids]
+        ), 'parcel_id');
+        $new = array_values(array_diff($pids, $here, $elsewhere));
+        $now = gmdate('Y-m-d H:i:s');
+        foreach (array_chunk($new, 500) as $chunk) {
+            Db::upsert('campaign_leads', array_map(static fn($pid) => ['campaign_id' => $id, 'parcel_id' => $pid, 'added_by' => $user['id'] ?? null, 'added_at' => $now], $chunk), []);
+        }
+        Db::run('UPDATE campaigns SET properties = (SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?) WHERE id = ?', [$id, $id]);
+        return ['added' => count($new), 'here' => count(array_intersect($pids, $here)), 'elsewhere' => count(array_diff(array_intersect($pids, $elsewhere), $here))];
+    }
+
+    public static function remove(int $id, string $pid): void
+    {
+        Db::run("DELETE cl FROM campaign_leads cl JOIN campaigns c ON c.id = cl.campaign_id WHERE c.status = 'draft' AND cl.campaign_id = ? AND cl.parcel_id = ?", [$id, $pid]);
+        Db::run('UPDATE campaigns SET properties = (SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?) WHERE id = ?', [$id, $id]);
+    }
+
+    /** Deletes a draft (never a sent campaign); its leads go back to the pool. */
+    public static function deleteDraft(int $id): bool
+    {
+        if ((string)Db::val('SELECT status FROM campaigns WHERE id = ?', [$id]) !== 'draft') {
+            return false;
+        }
+        Db::run('DELETE FROM campaign_leads WHERE campaign_id = ?', [$id]);
+        Db::run('DELETE FROM campaigns WHERE id = ?', [$id]);
+        return true;
+    }
+
+    /** Lead filters that select exactly one draft's leads (any view/status, any score). */
+    public static function draftFilters(int $id): array
+    {
+        return LeadQuery::filters(['view' => 'all', 'status' => 'any', 'min' => 0, 'draft' => $id]);
+    }
+
+    /** Draft leads still to skip trace (never traced, or more than 90 days ago). */
+    public static function untraced(int $id, int $limit = 20000): array
+    {
+        return array_column(Db::all(
+            'SELECT p.parcel_id FROM campaign_leads cl JOIN properties p ON p.parcel_id = cl.parcel_id
+             WHERE cl.campaign_id = ? AND (p.traced_at IS NULL OR p.traced_at < UTC_TIMESTAMP() - INTERVAL 90 DAY)
+             ORDER BY p.score DESC LIMIT ' . (int)$limit,
+            [$id]
+        ), 'parcel_id');
+    }
+
+    /**
+     * Where a draft's leads stand: ready to text (new textable mobiles), still to trace, traced without a mobile.
+     *
+     * @return array{leads:int, ready_leads:int, ready_numbers:int, untraced:int, no_mobile:int}
+     */
+    public static function draftCounts(int $id, array $user, string $baseUrl, ?array $leads = null): array
+    {
+        [$rows] = Exports::smsRows(self::draftFilters($id), $user, $baseUrl, 20000, true);
+        $all = $leads ?? self::draftLeads($id);
+        $untraced = count(self::untraced($id));
+        $ready = count(array_filter($all, static fn($l) => (int)$l['mobiles'] > 0));
+        return ['leads' => count($all), 'ready_leads' => $ready, 'ready_numbers' => count($rows), 'untraced' => $untraced,
+            'no_mobile' => max(0, count($all) - $ready - $untraced)];
+    }
+
+    /**
+     * Sends a draft: its new textable mobiles become the campaign's numbers and it is marked sent.
+     * Nothing changes when there is no number to text.
+     *
+     * @return array{numbers:int, properties:int}
+     */
+    public static function send(int $id, array $user, string $baseUrl): array
+    {
+        [$rows] = Exports::smsRows(self::draftFilters($id), $user, $baseUrl, 20000, true);
+        if (!$rows) {
+            return ['numbers' => 0, 'properties' => 0];
+        }
+        self::recordNumbers($id, self::pairs($rows));
+        $properties = (int)Db::val('SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?', [$id]);
+        Db::run("UPDATE campaigns SET status = 'sent', sent_at = UTC_TIMESTAMP(), numbers = ?, properties = ? WHERE id = ?", [count($rows), $properties, $id]);
+        return ['numbers' => count($rows), 'properties' => $properties];
+    }
+
+    /** A draft's leads with where each stands (for its page). */
+    public static function draftLeads(int $id): array
+    {
+        return Db::all(
+            "SELECT p.parcel_id, p.address, p.municipality, p.zip, p.owner1, p.score, p.status, p.traced_at, p.dm_matched,
+                    (SELECT COUNT(DISTINCT ph.number) FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number
+                     WHERE c.parcel_id = p.parcel_id AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0 AND o.id IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM campaign_numbers cn WHERE cn.phone = ph.number)
+                       AND NOT EXISTS (SELECT 1 FROM podio_pushes pp WHERE pp.phone = ph.number)) AS mobiles
+             FROM campaign_leads cl JOIN properties p ON p.parcel_id = cl.parcel_id
+             WHERE cl.campaign_id = ?
+             ORDER BY p.score DESC, p.parcel_id",
+            [$id]
+        );
     }
 
     /** Parcel ids of the owner's other leads that ride along on one row (Exports puts their addresses there). */
@@ -71,9 +211,9 @@ final class Campaigns
     public static function all(): array
     {
         return Db::all(
-            'SELECT c.*, u.email AS created_by_email,
+            "SELECT c.*, u.email AS created_by_email,
                     (SELECT COUNT(DISTINCT pp.phone) FROM podio_pushes pp WHERE pp.phone IN (SELECT cn.phone FROM campaign_numbers cn WHERE cn.campaign_id = c.id)) AS in_podio
-             FROM campaigns c LEFT JOIN users u ON u.id = c.created_by ORDER BY c.created_at DESC, c.id DESC'
+             FROM campaigns c LEFT JOIN users u ON u.id = c.created_by ORDER BY c.status = 'draft' DESC, c.created_at DESC, c.id DESC"
         );
     }
 

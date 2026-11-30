@@ -48,6 +48,7 @@ final class LeadQuery
             // SMS campaigns: never / any / all (no filter) / one campaign id; empty = the view's default (defaultTexted)
             'texted' => (in_array($texted, ['never', 'any', 'all'], true) || (ctype_digit($texted) && (int)$texted > 0))
                 ? $texted : self::defaultTexted($view, $status),
+            'draft' => max(0, (int)($in['draft'] ?? 0)), // internal: only this campaign's added leads (Campaigns)
             'zip' => preg_replace('/\D/', '', (string)($in['zip'] ?? '')) ?? '',
             'status' => $status,
             'view' => $view,
@@ -183,10 +184,17 @@ final class LeadQuery
                     WHERE c.parcel_id = p.parcel_id AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0 AND o.id IS NULL
                       AND NOT EXISTS (SELECT 1 FROM campaign_numbers cnr WHERE cnr.phone = ph.number)
                       AND NOT EXISTS (SELECT 1 FROM podio_pushes ppr WHERE ppr.phone = ph.number))
-                    AND NOT EXISTS (SELECT 1 FROM campaign_numbers cnp WHERE cnp.parcel_id = p.parcel_id)";
+                    AND NOT EXISTS (SELECT 1 FROM campaign_numbers cnp WHERE cnp.parcel_id = p.parcel_id)
+                    AND NOT EXISTS (SELECT 1 FROM campaign_leads clp WHERE clp.parcel_id = p.parcel_id)";
         }
-        // in a campaign = the property was texted, or one of its owner's numbers was texted (about any property)
+        if ($f['draft'] > 0) {
+            $w[] = 'EXISTS (SELECT 1 FROM campaign_leads cld WHERE cld.parcel_id = p.parcel_id AND cld.campaign_id = ?)';
+            $p[] = $f['draft'];
+        }
+        // in a campaign = added to one (draft or sent), the property was texted, or one of its owner's numbers was
+        // texted (about any property)
         $inCampaign = 'EXISTS (SELECT 1 FROM campaign_numbers cnt WHERE cnt.parcel_id = p.parcel_id)
+            OR EXISTS (SELECT 1 FROM campaign_leads clt WHERE clt.parcel_id = p.parcel_id)
             OR EXISTS (SELECT 1 FROM contacts ctt JOIN phones pht ON pht.contact_id = ctt.id JOIN campaign_numbers cnt2 ON cnt2.phone = pht.number
                        WHERE ctt.parcel_id = p.parcel_id)';
         if ($f['texted'] === 'never') {
@@ -194,8 +202,9 @@ final class LeadQuery
         } elseif ($f['texted'] === 'any') {
             $w[] = "($inCampaign)";
         } elseif ($f['texted'] !== '' && $f['texted'] !== 'all') {
-            $w[] = 'EXISTS (SELECT 1 FROM campaign_numbers cnt WHERE cnt.parcel_id = p.parcel_id AND cnt.campaign_id = ?)';
-            $p[] = (int)$f['texted'];
+            $w[] = '(EXISTS (SELECT 1 FROM campaign_numbers cnt WHERE cnt.parcel_id = p.parcel_id AND cnt.campaign_id = ?)
+                     OR EXISTS (SELECT 1 FROM campaign_leads clc WHERE clc.parcel_id = p.parcel_id AND clc.campaign_id = ?))';
+            array_push($p, (int)$f['texted'], (int)$f['texted']);
         }
         return [implode(' AND ', $w), $p];
     }

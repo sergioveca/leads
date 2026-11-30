@@ -133,7 +133,6 @@ $sugNow = isset($_GET['s'], $sugs[(string)$_GET['s']]) ? (string)$_GET['s'] : ''
       <button type="submit">Filter</button>
       <a class="btn secondary" href="/leads<?= $f['view'] !== 'pool' ? '?view=' . e($f['view']) : '' ?>">Reset</a>
       <a class="btn secondary" href="/export.csv?<?= e($qsNow . ($list ? '&list=' . (int)$list['id'] : '')) ?>" title="Up to 5,000 rows, highest score first; DNC and opted-out numbers removed">Export CSV</a>
-      <a class="btn secondary" href="/campaigns/new?<?= e($qsNow . ($list ? '&list=' . (int)$list['id'] : '') . ($sugNow !== '' ? '&s=' . urlencode($sugNow) : '')) ?>" title="Saves the textable mobile numbers (wireless, not DNC, not opted out, not texted before) as a campaign and downloads its CSV. Only skip-traced leads have numbers.">Export for SMS</a>
     </div>
   </form>
   <form method="post" action="/lists/save" class="filters" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
@@ -154,6 +153,8 @@ $sugNow = isset($_GET['s'], $sugs[(string)$_GET['s']]) ? (string)$_GET['s'] : ''
   <input type="hidden" name="back" value="<?= e($_SERVER['REQUEST_URI'] ?? '/leads') ?>">
   <input type="hidden" name="scope" id="scope" value="selected">
   <input type="hidden" name="query" value="<?= e($qsNow) ?>">
+  <?php if ($list): ?><input type="hidden" name="list" value="<?= (int)$list['id'] ?>"><?php endif; ?>
+  <?php if ($sugNow !== ''): ?><input type="hidden" name="s" value="<?= e($sugNow) ?>"><?php endif; ?>
   <div class="resultbar">
     <b><?= number_format($total) ?></b> lead<?= $total === 1 ? '' : 's' ?> match ·
     <span class="mute">showing <?= $total ? number_format(($page - 1) * $per + 1) . '–' . number_format(min($total, $page * $per)) : '0' ?></span>
@@ -162,7 +163,8 @@ $sugNow = isset($_GET['s'], $sugs[(string)$_GET['s']]) ? (string)$_GET['s'] : ''
     <span id="selinfo" class="selinfo"></span>
   </div>
   <div class="actions" style="margin-bottom:10px">
-    <button formaction="/trace" id="tracebtn">Skip trace selected</button>
+    <button formaction="/campaigns/add" id="addbtn" title="Put these leads into an SMS campaign draft (new or existing). Skip trace and export the SMS CSV from the campaign page.">Add selected to campaign</button>
+    <button formaction="/trace" id="tracebtn" class="secondary">Skip trace selected</button>
     <button formaction="/push" class="secondary">Send selected to DealMachine</button>
     <span class="mute small">Leads traced in the last 90 days and leads exclusive to a client are skipped and cost nothing.</span>
   </div>
@@ -229,7 +231,7 @@ $sugNow = isset($_GET['s'], $sugs[(string)$_GET['s']]) ? (string)$_GET['s'] : ''
   form.addEventListener('submit', e => {
     if (scope.value === 'selected' && !picks.some(c => c.checked)) { e.preventDefault(); alert('Tick some leads first.'); return; }
     const btn = e.submitter;
-    if (scope.value === 'all' && btn && btn.id !== 'tracebtn' && btn.getAttribute('formaction') !== '/deliver' && !confirm(`Apply "${btn.textContent.trim()}" to all ${fmt(total)} matching leads?`)) { e.preventDefault(); }
+    if (scope.value === 'all' && btn && btn.id !== 'tracebtn' && btn.id !== 'addbtn' && btn.getAttribute('formaction') !== '/deliver' && !confirm(`Apply "${btn.textContent.trim()}" to all ${fmt(total)} matching leads?`)) { e.preventDefault(); }
   });
   // "Skip trace all matching": trace in rounds of 250 until done, with a credit estimate first
   document.getElementById('tracebtn').addEventListener('click', async e => {

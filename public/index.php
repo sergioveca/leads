@@ -293,7 +293,7 @@ switch (true) {
         try {
             $r = SkipTrace::trace($ids, $clientId, (int)$user['id'], 'manual', !empty($_POST['force']));
             Auth::audit('skiptrace', $r['message'] . ' :: ' . implode(',', array_slice($ids, 0, 20)));
-            View::flash('Skip trace: ' . $r['message']);
+            View::flash('Skip trace: ' . SkipTrace::plainMessage($r, count($ids), $ids));
         } catch (\Throwable $e) {
             View::flash('Skip trace failed: ' . $e->getMessage(), 'err');
         }
@@ -365,6 +365,89 @@ switch (true) {
         View::render('campaigns', compact('campaigns', 'runs', 'ready'), 'Campaigns');
         break;
 
+    case $path === '/campaigns/add' && $method === 'POST':
+        // "Add to campaign" from the Leads page (selected / all matching) or a saved list: first a picker
+        // (which draft, or a new one), then the leads go into that draft
+        $ids = Pipeline::workable(LeadQuery::bulkIds($_POST, $user, 5000), $user);
+        $list = !empty($_POST['list']) ? Db::one('SELECT id, name FROM saved_lists WHERE id = ?', [(int)$_POST['list']]) : null;
+        $source = $list['name'] ?? (\Leads\Suggestions::all()[(string)($_POST['s'] ?? '')]['name'] ?? 'Leads search');
+        $target = (string)($_POST['campaign'] ?? '');
+        if ($target === '') {
+            $drafts = Campaigns::drafts();
+            View::render('campaign_add', ['count' => count($ids), 'drafts' => $drafts, 'source' => $source, 'post' => $_POST], 'Add to campaign');
+            break;
+        }
+        if (!$ids) {
+            View::flash('No leads to add: none selected, or they are exclusive to a client.', 'err');
+            View::redirect((string)($_POST['back'] ?? '/leads'));
+        }
+        $cid = $target === 'new' ? Campaigns::createDraft((string)($_POST['name'] ?? ''), $source, $user) : (int)$target;
+        $campaign = Campaigns::find($cid);
+        if (!$campaign || $campaign['status'] !== 'draft') {
+            View::flash('That campaign was already sent; pick a draft or start a new one.', 'err');
+            View::redirect((string)($_POST['back'] ?? '/leads'));
+        }
+        $r = Campaigns::add($cid, $ids, $user);
+        Auth::audit('campaign_add', "campaign $cid: +{$r['added']} leads from $source");
+        View::flash("Added {$r['added']} lead" . ($r['added'] === 1 ? '' : 's') . " to “{$campaign['name']}”."
+            . ($r['here'] ? " {$r['here']} were already in it." : '')
+            . ($r['elsewhere'] ? " {$r['elsewhere']} are in another campaign and were left out." : ''));
+        View::redirect('/campaign?id=' . $cid);
+
+    case $path === '/campaign/trace.json' && $method === 'POST':
+        // skip trace a draft's untraced leads, 250 per call (the draft page calls it until none are left)
+        header('Content-Type: application/json');
+        $cid = (int)($_POST['id'] ?? 0);
+        [, $creditClient] = (static function () use ($clientId) {
+            try {
+                return SkipTrace::keyFor($clientId);
+            } catch (\Throwable) {
+                return [null, null];
+            }
+        })();
+        $left = max(0, SkipTrace::monthlyCap($creditClient) - SkipTrace::creditsUsedThisMonth($creditClient));
+        $remaining = count(Pipeline::workable(Campaigns::untraced($cid), $user));
+        if (!empty($_POST['dry'])) {
+            echo json_encode(['remaining' => $remaining, 'credits_left' => $left, 'max_credits' => $remaining * 2]);
+            exit;
+        }
+        $ids = Pipeline::workable(Campaigns::untraced($cid, 250), $user);
+        try {
+            $r = $ids ? SkipTrace::trace($ids, $clientId, (int)$user['id'], 'manual') : ['submitted' => 0, 'matched' => 0, 'credits' => 0, 'message' => 'Nothing left to trace'];
+            $r['message'] = SkipTrace::plainMessage($r, count($ids), $ids);
+            Auth::audit('skiptrace', "campaign $cid: " . $r['message']);
+            echo json_encode($r + ['remaining' => max(0, $remaining - $r['submitted']), 'credits_left' => max(0, $left - $r['credits'])]);
+        } catch (\Throwable $e) {
+            http_response_code(502);
+            echo json_encode(['error' => $e->getMessage(), 'remaining' => $remaining]);
+        }
+        exit;
+
+    case $path === '/campaign/remove' && $method === 'POST':
+        Campaigns::remove((int)($_POST['id'] ?? 0), (string)($_POST['pid'] ?? ''));
+        View::flash('Lead removed from the draft; it is back in the pool.');
+        View::redirect('/campaign?id=' . (int)($_POST['id'] ?? 0));
+
+    case $path === '/campaign/delete' && $method === 'POST':
+        $ok = Campaigns::deleteDraft((int)($_POST['id'] ?? 0));
+        View::flash($ok ? 'Draft deleted; its leads are back in the pool.' : 'Only drafts can be deleted.', $ok ? 'ok' : 'err');
+        View::redirect('/campaigns');
+
+    case $path === '/campaign/send' && $method === 'POST':
+        $cid = (int)($_POST['id'] ?? 0);
+        $campaign = Campaigns::find($cid);
+        if (!$campaign || $campaign['status'] !== 'draft') {
+            View::redirect('/campaign?id=' . $cid);
+        }
+        $r = Campaigns::send($cid, $user, $baseUrl);
+        if ($r['numbers'] === 0) {
+            View::flash('Nothing to text yet: no lead in this draft has a new textable mobile. Skip trace them first.', 'err');
+            View::redirect('/campaign?id=' . $cid);
+        }
+        Auth::audit('campaign_sent', "campaign $cid: {$r['numbers']} numbers, {$r['properties']} leads");
+        View::flash("Campaign ready: {$r['numbers']} numbers. The CSV is downloading; upload it to sms.4-return.com.");
+        View::redirect('/campaign?id=' . $cid . '&download=1');
+
     case $path === '/campaigns/new':
         $f = LeadQuery::filters($_GET);
         $list = !empty($_GET['list']) ? Db::one('SELECT id, name FROM saved_lists WHERE id = ?', [(int)$_GET['list']]) : null;
@@ -396,6 +479,12 @@ switch (true) {
         if (!$campaign) {
             http_response_code(404);
             View::render('message', ['message' => 'Campaign not found.'], 'Not found');
+            break;
+        }
+        if ($campaign['status'] === 'draft') {
+            $leads = Campaigns::draftLeads((int)$campaign['id']);
+            $counts = Campaigns::draftCounts((int)$campaign['id'], $user, $baseUrl, $leads);
+            View::render('campaign_draft', compact('campaign', 'leads', 'counts'), $campaign['name']);
             break;
         }
         $leads = Campaigns::leads((int)$campaign['id']);

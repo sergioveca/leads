@@ -69,7 +69,7 @@ page "/lead?id=$PID" "Offered 35k via HTTP test"
 # SMS export = campaign: old link redirects, new-campaign page, create (follow-up), campaign page and CSV
 LOC=$(curl -sS -b "$JAR" -o /dev/null -w '%{redirect_url}' "$BASE/export-sms.csv?view=all&status=any&min=0")
 if [[ "$LOC" == */campaigns/new\?view=all* ]]; then echo "ok   export-sms.csv redirects to a new campaign"; else echo "FAIL export-sms.csv redirect: $LOC"; fails=$((fails+1)); fi
-page "/leads" "Export for SMS"
+page "/leads" "Add selected to campaign"
 page "/campaigns/new?view=all&status=any&min=0" "Create campaign &amp; download CSV"
 page /campaigns "Skip trace runs"
 page "/leads?traced=ready&min=0" "Traced, not texted yet"
@@ -84,6 +84,21 @@ LOC=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{redirect_url}' --data-urle
   --data-urlencode "min=0" --data-urlencode "name=CI follow-up" --data-urlencode "include_texted=1" "$BASE/campaigns/create")
 if [[ "$LOC" == */campaign\?id=*download=1 ]]; then echo "ok   POST /campaigns/create"; else echo "FAIL POST /campaigns/create: $LOC"; fails=$((fails+1)); fi
 page /campaigns "CI follow-up"
+page "/campaign?id=$CID" "Follow-up SMS"
+# draft campaigns: Add to campaign (picker, then a new draft), draft page, trace estimate, lists button
+page /lists "Add to campaign"
+TOKEN=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/lists" | csrf)
+PICK=$(curl -sS -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "scope=all" --data-urlencode "query=view=all&status=any&min=0&q=TEST T-" "$BASE/campaigns/add")
+if grep -q 'New campaign' <<<"$PICK" && ! grep -q 'Fatal error\|Warning:' <<<"$PICK"; then echo "ok   POST /campaigns/add picker"; else echo "FAIL /campaigns/add picker: $(grep -m2 -i 'error\|warning' <<<"$PICK")"; fails=$((fails+1)); fi
+LOC=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{redirect_url}' --data-urlencode "_csrf=$TOKEN" --data-urlencode "scope=all" --data-urlencode "query=view=all&status=any&min=0&q=TEST T-" \
+  --data-urlencode "campaign=new" --data-urlencode "name=CI draft" "$BASE/campaigns/add")
+DID=${LOC##*id=}
+if [[ "$LOC" == */campaign\?id=* ]]; then echo "ok   POST /campaigns/add → draft $DID"; else echo "FAIL POST /campaigns/add: $LOC"; fails=$((fails+1)); fi
+page "/campaign?id=$DID" "Export SMS CSV"
+page /campaigns "CI draft"
+EST=$(curl -sS -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "id=$DID" --data-urlencode "dry=1" "$BASE/campaign/trace.json")
+if grep -q '"remaining"' <<<"$EST"; then echo "ok   POST /campaign/trace.json (estimate): $EST"; else echo "FAIL /campaign/trace.json: $EST"; fails=$((fails+1)); fi
+page "/podio/new?phone=3135550001&reply=Well%20it%27s%2070%2C000" "70,000"
 page "/podio/new?phone=3135550001&address=618%20Gladstone" "Create in Podio"
 page "/podio/new" "it needs the seller"
 page "/podio/check" "Not connected"
