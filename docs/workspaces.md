@@ -52,10 +52,12 @@ Texas forecloses mortgages without a court: the **Notice of Trustee's Sale** is 
 | Bexar | County Clerk foreclosure notices | delinquent statements by written request ($10) | ask the Tax Office for a delinquent roll file |
 | Denton, McLennan, Cameron, Hidalgo | not researched yet | not researched yet | same checks |
 
-Fastest way to cover all 8 counties now: **DealMachine's property search API** (`/v1/properties/search`) has
-`is_preforeclosure`, `foreclosure_status`, `is_tax_delinquent` and `tax_delinquent_year` filters by county. Costs
-and completeness need a test (a competitor says DealMachine misses many tax-delinquent records; Tarrant's own roll
-can be compared against it).
+**Sources: county and public records only.** Kortwin's leads come from county offices (Tax Office rolls, County
+Clerk foreclosure notices, probate filings) and public city data. DealMachine's property search is not used as a
+lead source; DealMachine stays for skip tracing (phones, equity) only.
+
+Order of work: Dallas monthly trustee-sale PDFs → Harris clerk foreclosure search → Bexar delinquent roll request →
+research Denton, McLennan, Cameron, Hidalgo (tax office roll exports, clerk foreclosure postings).
 
 Best combinations reported by Texas/Florida wholesalers: high equity + vacant + tax delinquent (or code
 violations); pre-foreclosure; probate/estate + back taxes; absentee + back taxes; seniors + back taxes. City code
