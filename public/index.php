@@ -11,6 +11,7 @@ use Leads\Lists;
 use Leads\Motivators;
 use Leads\Pipeline;
 use Leads\SkipTrace;
+use Leads\Workspace;
 use Leads\View;
 
 // PHP built-in dev server: let it serve real files (css, images) directly.
@@ -117,24 +118,38 @@ if ($method === 'POST') {
     Auth::checkCsrf();
 }
 
+$ws = Workspace::current();
+
 switch (true) {
+    case $path === '/workspace' && $method === 'POST':
+        Workspace::set((int)($_POST['ws'] ?? 0));
+        $back = (string)($_POST['back'] ?? '/');
+        // a campaign or lead page belongs to the other workspace: go to its list page
+        $back = match (true) {
+            str_starts_with($back, '/campaign') => '/campaigns',
+            str_starts_with($back, '/lead'), str_starts_with($back, '/podio') => '/leads',
+            str_starts_with($back, '/') && !str_starts_with($back, '//') => $back,
+            default => '/',
+        };
+        View::redirect($back);
+
     case $path === '/':
         $stats = [
-            'leads' => (int)Db::val('SELECT COUNT(*) FROM properties WHERE is_excluded = 0 AND score >= 50'),
-            'hot' => (int)Db::val('SELECT COUNT(*) FROM properties WHERE is_excluded = 0 AND score >= 70'),
-            'tracked' => (int)Db::val('SELECT COUNT(*) FROM properties'),
-            'traced' => (int)Db::val('SELECT COUNT(*) FROM properties WHERE dm_matched = 1'),
-            'callable' => (int)Db::val('SELECT COUNT(DISTINCT c.parcel_id) FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number WHERE COALESCE(ph.is_dnc,0) = 0 AND o.id IS NULL'),
-            'tax' => (int)Db::val("SELECT COUNT(DISTINCT parcel_id) FROM signals WHERE type = 'tax_forfeiture' AND active = 1"),
-            'blight' => (int)Db::val("SELECT COUNT(DISTINCT parcel_id) FROM signals WHERE type = 'blight' AND active = 1"),
+            'leads' => (int)Db::val('SELECT COUNT(*) FROM properties WHERE workspace_id = ? AND is_excluded = 0 AND score >= 50', [$ws]),
+            'hot' => (int)Db::val('SELECT COUNT(*) FROM properties WHERE workspace_id = ? AND is_excluded = 0 AND score >= 70', [$ws]),
+            'tracked' => (int)Db::val('SELECT COUNT(*) FROM properties WHERE workspace_id = ?', [$ws]),
+            'traced' => (int)Db::val('SELECT COUNT(*) FROM properties WHERE workspace_id = ? AND dm_matched = 1', [$ws]),
+            'callable' => (int)Db::val('SELECT COUNT(DISTINCT c.parcel_id) FROM contacts c JOIN properties p ON p.parcel_id = c.parcel_id AND p.workspace_id = ? JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number WHERE COALESCE(ph.is_dnc,0) = 0 AND o.id IS NULL', [$ws]),
+            'tax' => (int)Db::val("SELECT COUNT(DISTINCT s.parcel_id) FROM signals s JOIN properties p ON p.parcel_id = s.parcel_id AND p.workspace_id = ? WHERE s.type IN ('tax_forfeiture', 'tax_delinquent') AND s.active = 1", [$ws]),
+            'blight' => (int)Db::val("SELECT COUNT(DISTINCT s.parcel_id) FROM signals s JOIN properties p ON p.parcel_id = s.parcel_id AND p.workspace_id = ? WHERE s.type IN ('blight', 'tax_suit') AND s.active = 1", [$ws]),
             'credits' => SkipTrace::creditsUsedThisMonth(),
             'cap' => SkipTrace::monthlyCap(null),
         ];
         $jobs = Db::all('SELECT * FROM job_state ORDER BY job');
-        $top = Db::all('SELECT parcel_id, address, municipality, owner1, score, score_reasons, dm_matched FROM properties WHERE is_excluded = 0 AND exclusive_client_id IS NULL AND status NOT IN (\'dead\', \'closed\') ORDER BY score DESC LIMIT 10');
+        $top = Db::all('SELECT parcel_id, address, municipality, owner1, score, score_reasons, dm_matched FROM properties WHERE workspace_id = ? AND is_excluded = 0 AND exclusive_client_id IS NULL AND status NOT IN (\'dead\', \'closed\') ORDER BY score DESC LIMIT 10', [$ws]);
         $runs = Db::all('SELECT r.*, c.name AS client FROM skiptrace_runs r LEFT JOIN clients c ON c.id = r.client_id ORDER BY r.id DESC LIMIT 8');
         // pipeline: status counts for leads being worked (anything moved past "new") and deliveries per client
-        $pipeline = Db::all("SELECT status, COUNT(*) n FROM properties WHERE status <> 'new' OR exclusive_client_id IS NOT NULL GROUP BY status");
+        $pipeline = Db::all("SELECT status, COUNT(*) n FROM properties WHERE workspace_id = ? AND (status <> 'new' OR exclusive_client_id IS NOT NULL) GROUP BY status", [$ws]);
         $deliveries = Db::all(
             "SELECT c.id, c.name, COUNT(*) n, SUM(p.delivered_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY) n30,
                     SUM(p.status = 'closed') closed, SUM(p.status = 'dead') dead
@@ -170,9 +185,9 @@ switch (true) {
             $r['motivators'] = Motivators::evaluate($r, $sigs[$r['parcel_id']] ?? []);
         }
         unset($r);
-        $munis = array_column(Db::all('SELECT municipality, COUNT(*) n FROM properties WHERE is_excluded = 0 GROUP BY municipality ORDER BY n DESC LIMIT 80'), 'municipality');
+        $munis = array_column(Db::all('SELECT municipality, COUNT(*) n FROM properties WHERE workspace_id = ? AND is_excluded = 0 GROUP BY municipality ORDER BY n DESC LIMIT 80', [$f['ws']]), 'municipality');
         $clients = $isAdmin ? Db::all('SELECT id, name FROM clients WHERE id <> ? ORDER BY name', [$clientId ?? 0]) : [];
-        $list = !empty($_GET['list']) ? Db::one('SELECT * FROM saved_lists WHERE id = ?', [(int)$_GET['list']]) : null;
+        $list = !empty($_GET['list']) ? Db::one('SELECT * FROM saved_lists WHERE id = ? AND workspace_id = ?', [(int)$_GET['list'], $f['ws']]) : null;
         $campaignOptions = Campaigns::options();
         View::render('leads', compact('f', 'rows', 'total', 'page', 'per', 'munis', 'clients', 'isAdmin', 'list', 'campaignOptions'), 'Leads');
         break;
@@ -191,8 +206,8 @@ switch (true) {
             Auth::audit('list_updated', "list $id: " . Lists::query($f));
         } elseif ($name !== '') {
             Db::run(
-                'INSERT INTO saved_lists (name, description, query, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
-                [mb_substr($name, 0, 120), mb_substr(Lists::describe($f), 0, 500), Lists::query($f), $user['id']]
+                'INSERT INTO saved_lists (workspace_id, name, description, query, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
+                [$f['ws'], mb_substr($name, 0, 120), mb_substr(Lists::describe($f), 0, 500), Lists::query($f), $user['id']]
             );
             $id = (int)Db::pdo()->lastInsertId();
             Auth::audit('list_saved', "$name: " . Lists::query($f));

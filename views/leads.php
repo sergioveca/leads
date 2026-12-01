@@ -57,7 +57,7 @@ $sugNow = isset($_GET['s'], $sugs[(string)$_GET['s']]) ? (string)$_GET['s'] : ''
     <div class="motpick">
       <?php foreach (Motivators::GROUPS as $g => $gLabel): ?>
       <fieldset><legend><?= e($gLabel) ?></legend>
-        <?php foreach (Motivators::all() as $key => $m): if ($m['group'] !== $g) continue; $cur = $mode[$key] ?? ''; ?>
+        <?php foreach (Motivators::forState(\Leads\Workspace::state($f['ws'])) as $key => $m): if ($m['group'] !== $g) continue; $cur = $mode[$key] ?? ''; ?>
         <label class="mrow <?= $cur ? 'on-' . e($cur) : '' ?>" title="<?= e($m['hint']) ?>">
           <select name="m[<?= e($key) ?>]" onchange="this.parentNode.className='mrow '+(this.value?'on-'+this.value:'')">
             <option value="">—</option>
@@ -95,8 +95,7 @@ $sugNow = isset($_GET['s'], $sugs[(string)$_GET['s']]) ? (string)$_GET['s'] : ''
       <?php endif; ?>
       <label>County<select name="county">
         <option value="">All</option>
-        <option value="WAYNE" <?= $f['county'] === 'WAYNE' ? 'selected' : '' ?>>Wayne</option>
-        <option value="MACOMB" <?= $f['county'] === 'MACOMB' ? 'selected' : '' ?>>Macomb</option>
+        <?php foreach (\Leads\Workspace::get($f['ws'])['counties'] as $cty): ?><option value="<?= e($cty) ?>" <?= $f['county'] === $cty ? 'selected' : '' ?>><?= e($cty === 'MCLENNAN' ? 'McLennan' : ucfirst(strtolower($cty))) ?></option><?php endforeach; ?>
       </select></label>
       <label>City<select name="muni"><option value="">All</option>
         <?php foreach ($munis as $mu): ?><option <?= $f['muni'] === $mu ? 'selected' : '' ?>><?= e($mu) ?></option><?php endforeach; ?>

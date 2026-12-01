@@ -70,7 +70,7 @@ final class Exports
             [$first, $last] = self::names($r);
             $byPhone[$n] = [
                 'first_name' => $first, 'last_name' => $last, 'phone' => $n, 'address' => self::fullAddress($r),
-                'city' => self::city($r), 'state' => 'MI', 'zip' => $val($r['zip']), 'county' => ucfirst(strtolower((string)$r['county'])),
+                'city' => self::city($r), 'state' => Workspace::state((int)($r['workspace_id'] ?? Workspace::DETROIT)), 'zip' => $val($r['zip']), 'county' => ucfirst(strtolower((string)$r['county'])),
                 'phone_type' => (string)$r['phone_type'], 'carrier' => $val($r['carrier']),
                 'phone_confidence' => $r['confidence'] !== null ? (string)(int)$r['confidence'] : '', 'phone_usage_12m' => $val($r['usage_12m']),
                 'contact_type' => $val($r['contact_type']), 'lives_at_property' => $r['is_resident'] === null ? '' : ((int)$r['is_resident'] ? 'yes' : 'no'),
@@ -137,7 +137,8 @@ final class Exports
         $street = implode(' ', array_map(static fn($w) => in_array(strtoupper($w), $up, true) ? strtoupper($w) : ucfirst(strtolower($w)), $words));
         $city = $dm && !empty($p['dm_city']) ? ucwords(strtolower((string)$p['dm_city'])) : self::city($p);
         $zip = substr(trim((string)(($dm && !empty($p['dm_zip'])) ? $p['dm_zip'] : ($p['zip'] ?? ''))), 0, 5);
-        return implode(', ', array_filter([$street, $city, 'MI' . ($zip !== '' ? ' ' . $zip : '')], static fn($x) => $x !== ''));
+        $state = Workspace::state((int)($p['workspace_id'] ?? Workspace::DETROIT));
+        return implode(', ', array_filter([$street, $city, $state . ($zip !== '' ? ' ' . $zip : '')], static fn($x) => $x !== ''));
     }
 
     private static function city(array $p): string

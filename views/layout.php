@@ -19,6 +19,13 @@
     <a href="/campaigns" class="<?= str_starts_with((string)$here, '/campaign') ? 'on' : '' ?>">Campaigns</a>
     <?php if ($u['role'] === 'admin'): ?><a href="/admin" class="<?= str_starts_with((string)$here, '/admin') ? 'on' : '' ?>">Admin</a><?php endif; ?>
   </nav>
+  <?php $wsAll = \Leads\Workspace::all(); if (count($wsAll) > 1): $wsNow = \Leads\Workspace::current(); ?>
+  <form method="post" action="/workspace" class="ws" style="margin-left:auto;margin-right:12px"><?= csrf_field() ?>
+    <input type="hidden" name="back" value="<?= e((string)$here) ?>">
+    <select name="ws" onchange="this.form.submit()" title="Workspace: leads, lists and campaigns of one client market" style="font-weight:600">
+      <?php foreach ($wsAll as $w): ?><option value="<?= (int)$w['id'] ?>" <?= $w['id'] === $wsNow ? 'selected' : '' ?>><?= e($w['name']) ?></option><?php endforeach; ?>
+    </select></form>
+  <?php endif; ?>
   <form method="post" action="/logout" class="who"><?= csrf_field() ?><span><?= e($u['email']) ?><?= $u['client_name'] ? ' · ' . e($u['client_name']) : '' ?></span><button class="link">Sign out</button></form>
 </header>
 <?php endif; ?>
@@ -26,6 +33,6 @@
 <?php if ($flash): ?><div class="flash <?= e($flash['kind']) ?>"><?= e($flash['msg']) ?></div><?php endif; ?>
 <?= $__content ?>
 </main>
-<footer class="foot">Leads v<?= e(LEADS_VERSION) ?> · Public records: Wayne County Treasurer, City of Detroit · Contact data: DealMachine · Calls only 9 a.m.–9 p.m. ET, never to DNC or opted-out numbers.</footer>
+<footer class="foot">Leads v<?= e(LEADS_VERSION) ?> · Public records: <?= \Leads\Workspace::state() === 'TX' ? 'Texas county tax offices' : 'Wayne County Treasurer, City of Detroit' ?> · Contact data: DealMachine · Calls only 9 a.m.–9 p.m. ET, never to DNC or opted-out numbers.</footer>
 </body>
 </html>

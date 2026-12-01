@@ -34,7 +34,11 @@ final class LeadQuery
         $stack = max(0, min(6, (int)($in['stack'] ?? 0)));
         $status = ($status === 'any' || $status === 'open' || isset(Pipeline::STATUSES[$status])) ? $status : 'open';
         $texted = (string)($in['texted'] ?? '');
+        // workspace: given (saved list, campaign) or the signed-in user's current one
+        $ws = (int)($in['ws'] ?? 0);
+        $ws = isset(Workspace::all()[$ws]) ? $ws : Workspace::current();
         return [
+            'ws' => $ws,
             'q' => trim((string)($in['q'] ?? '')),
             'min' => ($in['min'] ?? '') === '' ? self::defaultMin($view, (bool)($all || $any || $none || $stack > 0)) : max(0, min(100, (int)$in['min'])),
             'all' => array_values(array_unique($all)),
@@ -43,7 +47,7 @@ final class LeadQuery
             'stack' => $stack,
             'ptype' => in_array($in['ptype'] ?? '', ['house', 'land'], true) ? $in['ptype'] : '',
             'muni' => trim((string)($in['muni'] ?? '')),
-            'county' => in_array(strtoupper((string)($in['county'] ?? '')), ['WAYNE', 'MACOMB'], true) ? strtoupper((string)$in['county']) : '',
+            'county' => in_array(strtoupper((string)($in['county'] ?? '')), Workspace::get($ws)['counties'], true) ? strtoupper((string)$in['county']) : '',
             'traced' => in_array($in['traced'] ?? '', ['yes', 'no', 'phone', 'ready'], true) ? $in['traced'] : '',
             // SMS campaigns: never / any / all (no filter) / one campaign id; empty = the view's default (defaultTexted)
             'texted' => (in_array($texted, ['never', 'any', 'all'], true) || (ctype_digit($texted) && (int)$texted > 0))
@@ -102,8 +106,8 @@ final class LeadQuery
      */
     public static function where(array $f, ?array $user = null): array
     {
-        $w = ['p.is_excluded = 0', 'p.score >= ?'];
-        $p = [$f['min']];
+        $w = ['p.workspace_id = ?', 'p.is_excluded = 0', 'p.score >= ?'];
+        $p = [(int)($f['ws'] ?? Workspace::current()), $f['min']];
         // pool = not delivered to anyone (4Return's working list); delivered = exclusive to a client
         if ($f['view'] === 'pool') {
             $w[] = 'p.exclusive_client_id IS NULL';

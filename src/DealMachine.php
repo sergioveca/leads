@@ -46,7 +46,7 @@ final class DealMachine
     }
 
     /** County FIPS codes DealMachine expects for APN lookups. */
-    public const FIPS = ['WAYNE' => self::WAYNE_FIPS, 'MACOMB' => '26099', 'OAKLAND' => '26125'];
+    public const FIPS = ['WAYNE' => self::WAYNE_FIPS, 'MACOMB' => '26099', 'OAKLAND' => '26125'] + Workspace::TX_FIPS;
 
     /** @param string[] $apns max 250, all in one county */
     public function enrichByApn(array $apns, string $audience = 'owners', string $fips = self::WAYNE_FIPS): array

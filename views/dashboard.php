@@ -8,9 +8,15 @@
 </div>
 <div class="kpis">
   <div class="kpi"><b><?= number_format($stats['tracked']) ?></b><span>Parcels with distress signals</span></div>
+  <?php if (\Leads\Workspace::state() === 'TX'): ?>
+  <div class="kpi"><b><?= number_format($stats['tax']) ?></b><span>Tax delinquent (county tax rolls)</span></div>
+  <div class="kpi"><b><?= number_format($stats['blight']) ?></b><span>Tax lawsuit filed</span></div>
+  <div class="kpi"><b><?= e(\Leads\Db::setting('tarrant_roll_date') ?: '—') ?></b><span>Tarrant tax roll loaded</span></div>
+  <?php else: ?>
   <div class="kpi"><b><?= number_format($stats['tax']) ?></b><span>On Treasurer foreclosure lists</span></div>
   <div class="kpi"><b><?= number_format($stats['blight']) ?></b><span>With open blight tickets</span></div>
   <div class="kpi"><b><?= e($newList ?: '—') ?></b><span>Latest Treasurer list published</span></div>
+  <?php endif; ?>
 </div>
 
 <div class="grid2">

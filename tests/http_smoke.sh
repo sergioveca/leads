@@ -106,6 +106,18 @@ page "/podio/new" "it needs the seller"
 page "/podio/check" "Not connected"
 page "/lead?id=$PID" "Exclusive to"
 
+# workspace switcher: Kortwin (TX) has its own lists, picker and suggestions; switching back restores Home Detroit
+page / "Kortwin Properties (TX)"
+WS=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode "_csrf=$TOKEN" --data-urlencode "ws=2" --data-urlencode "back=/lists" "$BASE/workspace")
+if [[ "$WS" == 302*"/lists" ]]; then echo "ok   POST /workspace (Kortwin)"; else echo "FAIL /workspace: $WS"; fails=$((fails+1)); fi
+page /lists "Tax lawsuit filed, individuals"
+page /leads "Tax judgment (sale coming)"
+page "/leads?county=TARRANT&min=0" "Tarrant"
+page / "Tarrant tax roll loaded"
+page /campaigns "Campaigns"
+curl -sS -b "$JAR" -c "$JAR" -o /dev/null --data-urlencode "_csrf=$TOKEN" --data-urlencode "ws=1" --data-urlencode "back=/" "$BASE/workspace"
+page /lists "Tired landlords"
+
 # export includes the new columns
 curl -sS -b "$JAR" -o "$JAR.csv" "$BASE/export.csv?view=delivered&status=any"; HDR=$(head -1 "$JAR.csv")
 if grep -q 'status,exclusive_client,delivered_at,delivery_channel' <<<"$HDR"; then echo "ok   export.csv columns"; else echo "FAIL export.csv header: $HDR"; fails=$((fails+1)); fi

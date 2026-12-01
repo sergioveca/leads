@@ -39,8 +39,8 @@ final class Campaigns
         $pairs = self::pairs($rows); // one text per number covers the owner's other properties too
         $properties = count(array_unique(array_column($rows, 'parcel_id')));
         Db::run(
-            "INSERT INTO campaigns (client_id, name, status, source, filters, properties, numbers, created_by, created_at, sent_at) VALUES (?, ?, 'sent', ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())",
-            [$user['client_id'] ?? null, $name, mb_substr($source, 0, 255), json_encode($f), $properties, count($rows), $user['id'] ?? null]
+            "INSERT INTO campaigns (workspace_id, client_id, name, status, source, filters, properties, numbers, created_by, created_at, sent_at) VALUES (?, ?, ?, 'sent', ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())",
+            [(int)($f['ws'] ?? Workspace::current()), $user['client_id'] ?? null, $name, mb_substr($source, 0, 255), json_encode($f), $properties, count($rows), $user['id'] ?? null]
         );
         $id = (int)Db::pdo()->lastInsertId();
         self::recordNumbers($id, $pairs);
@@ -73,15 +73,15 @@ final class Campaigns
     public static function drafts(): array
     {
         return Db::all("SELECT c.id, c.name, (SELECT COUNT(*) FROM campaign_leads cl WHERE cl.campaign_id = c.id) AS leads
-                        FROM campaigns c WHERE c.status = 'draft' ORDER BY c.created_at DESC, c.id DESC");
+                        FROM campaigns c WHERE c.status = 'draft' AND c.workspace_id = ? ORDER BY c.created_at DESC, c.id DESC", [Workspace::current()]);
     }
 
     public static function createDraft(string $name, string $source, array $user): int
     {
         $name = trim($name) !== '' ? mb_substr(trim($name), 0, 120) : self::defaultName($source);
         Db::run(
-            "INSERT INTO campaigns (client_id, name, status, source, created_by, created_at) VALUES (?, ?, 'draft', ?, ?, UTC_TIMESTAMP())",
-            [$user['client_id'] ?? null, $name, mb_substr($source, 0, 255), $user['id'] ?? null]
+            "INSERT INTO campaigns (workspace_id, client_id, name, status, source, created_by, created_at) VALUES (?, ?, ?, 'draft', ?, ?, UTC_TIMESTAMP())",
+            [Workspace::current(), $user['client_id'] ?? null, $name, mb_substr($source, 0, 255), $user['id'] ?? null]
         );
         return (int)Db::pdo()->lastInsertId();
     }
@@ -157,7 +157,8 @@ final class Campaigns
     /** Lead filters that select exactly one draft's leads (any view/status, any score). */
     public static function draftFilters(int $id): array
     {
-        return LeadQuery::filters(['view' => 'all', 'status' => 'any', 'min' => 0, 'draft' => $id]);
+        $ws = (int)(Db::val('SELECT workspace_id FROM campaigns WHERE id = ?', [$id]) ?? Workspace::current());
+        return LeadQuery::filters(['view' => 'all', 'status' => 'any', 'min' => 0, 'draft' => $id, 'ws' => $ws]);
     }
 
     /** Draft leads still to skip trace (never traced, or more than 90 days ago). */
@@ -237,20 +238,22 @@ final class Campaigns
         return Db::all(
             "SELECT c.*, u.email AS created_by_email,
                     (SELECT COUNT(DISTINCT pp.phone) FROM podio_pushes pp WHERE pp.phone IN (SELECT cn.phone FROM campaign_numbers cn WHERE cn.campaign_id = c.id)) AS in_podio
-             FROM campaigns c LEFT JOIN users u ON u.id = c.created_by ORDER BY c.status = 'draft' DESC, c.created_at DESC, c.id DESC"
+             FROM campaigns c LEFT JOIN users u ON u.id = c.created_by WHERE c.workspace_id = ? ORDER BY c.status = 'draft' DESC, c.created_at DESC, c.id DESC",
+            [Workspace::current()]
         );
     }
 
     /** Campaigns for the drop-down filter on the Leads page. */
     public static function options(): array
     {
-        return Db::all('SELECT id, name, created_at FROM campaigns ORDER BY created_at DESC, id DESC LIMIT 200');
+        return Db::all('SELECT id, name, created_at FROM campaigns WHERE workspace_id = ? ORDER BY created_at DESC, id DESC LIMIT 200', [Workspace::current()]);
     }
 
     /** CSV rows for a campaign, rebuilt from its numbers (current lead data, opted-out numbers removed). */
     public static function rows(int $id, array $user, string $baseUrl): array
     {
-        $f = LeadQuery::filters(['view' => 'all', 'status' => 'any', 'min' => 0]);
+        $ws = (int)(Db::val('SELECT workspace_id FROM campaigns WHERE id = ?', [$id]) ?? Workspace::current());
+        $f = LeadQuery::filters(['view' => 'all', 'status' => 'any', 'min' => 0, 'ws' => $ws]);
         [$rows] = Exports::smsRows($f, $user, $baseUrl, 20000, false, $id);
         return $rows;
     }

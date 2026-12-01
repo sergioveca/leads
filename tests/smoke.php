@@ -16,7 +16,9 @@ use Leads\Pipeline;
 use Leads\Podio;
 use Leads\PodioSeller;
 use Leads\Scoring;
+use Leads\Sources\TarrantTaxRoll;
 use Leads\Sources\Treasurer;
+use Leads\Workspace;
 
 if (!str_contains((string)\Leads\Env::get('DB_DATABASE'), 'test')) {
     fwrite(STDERR, "Refusing to run: DB_DATABASE must contain 'test'\n");
@@ -192,8 +194,8 @@ check($cnt(['m' => ['fire' => 'all']]) === ['T-FIRE.'], 'picker m[key]=all');
 check($cnt(['stack' => 3]) === ['T-INHERIT.'], 'stack 3+');
 check($cnt(['signal' => 'blight', 'absentee' => '1']) === ['T-RENT-BAD.'], 'old signal/absentee links still work');
 
-$presets = Db::all('SELECT * FROM saved_lists ORDER BY sort_order');
-check(count($presets) === 10, '10 starter lists');
+$presets = Db::all('SELECT * FROM saved_lists WHERE workspace_id = 1 ORDER BY sort_order');
+check(count($presets) === 10 && count(Lists::all()) === 10, '10 starter lists (Home Detroit workspace)');
 $bad = [];
 foreach ($presets as $l) {
     try {
@@ -203,7 +205,7 @@ foreach ($presets as $l) {
     }
 }
 check(!$bad, 'every starter list runs' . ($bad ? ': ' . implode('; ', $bad) : ''));
-check(Lists::recount() === 10 && (int)Db::val('SELECT COUNT(*) FROM saved_lists WHERE last_count IS NULL') === 0, 'recount fills counts');
+check(Lists::recount() === (int)Db::val('SELECT COUNT(*) FROM saved_lists') && (int)Db::val('SELECT COUNT(*) FROM saved_lists WHERE last_count IS NULL') === 0, 'recount fills counts (both workspaces)');
 $f = LeadQuery::filters(['all' => ['landlord'], 'any' => ['blight', 'fire'], 'none' => ['entity'], 'stack' => 2, 'min' => 0]);
 check(LeadQuery::filters((static function (string $q) { parse_str($q, $o); return $o; })(Lists::query($f))) == $f, 'saved query round-trips');
 echo 'list sizes: ' . implode(', ', array_map(static fn($l) => $l['name'] . '=' . Db::val('SELECT last_count FROM saved_lists WHERE id = ?', [$l['id']]), $presets)) . PHP_EOL;
@@ -448,6 +450,89 @@ check(array_values($bigs) === ['01-13-21-202-024', '01-13-21-202-025'], '"owes $
 check((int)Db::val("SELECT COUNT(*) FROM properties p WHERE p.county = 'WAYNE' AND ($sqlBig)", $argsBig) === 0, 'Wayne lists have no amounts, so never "owes $5k+"');
 check(\Leads\Sources\MacombParcels::propertyClass('V-R1') === 'RESIDENTIAL (zoning V-R1)' && str_starts_with((string)\Leads\Sources\MacombParcels::propertyClass('M-1'), 'COMMERCIAL')
     && \Leads\Sources\MacombParcels::community('SAINT CLAIR SHORES') === 'ST CLAIR SHORES', 'Macomb zoning and community names normalized');
+
+// ---------------------------------------------------------------- Workspaces: Kortwin Properties (TX), Tarrant tax roll
+$wsAll = Workspace::all();
+check(count($wsAll) === 2 && $wsAll[2]['state'] === 'TX' && in_array('TARRANT', $wsAll[2]['counties'], true) && Workspace::current() === 1
+    && Workspace::forCounty('tarrant') === 2 && Workspace::forCounty('WAYNE') === 1, 'workspaces: Home Detroit (MI) and Kortwin Properties (TX)');
+check((int)Db::val("SELECT COUNT(*) FROM clients WHERE name = 'Kortwin Properties'") === 1, 'Kortwin is a client');
+$txLists = Lists::all(2);
+$txBad = [];
+foreach ($txLists as $l) {
+    try {
+        Lists::count($l);
+        if (Lists::filters($l)['ws'] !== 2) {
+            $txBad[] = $l['name'] . ': wrong workspace';
+        }
+    } catch (\Throwable $e) {
+        $txBad[] = $l['name'] . ': ' . $e->getMessage();
+    }
+}
+check(count($txLists) === 10 && !$txBad, '10 Kortwin starter lists, all run in the TX workspace' . ($txBad ? ': ' . implode('; ', $txBad) : ''));
+check(isset(Motivators::forState('TX')['tx_tax_suit']) && !isset(Motivators::forState('TX')['blight']) && isset(Motivators::forState('TX')['absentee'])
+    && !isset(Motivators::forState('MI')['tx_tax_suit']) && isset(Motivators::forState('MI')['blight']), 'picker shows each state its own motivators');
+$txSug = [];
+foreach (\Leads\Suggestions::all('TX') as $key => $s) {
+    foreach (['all', 'any', 'none'] as $k) {
+        if (array_diff($s['query'][$k] ?? [], array_keys(Motivators::forState('TX')))) {
+            $txSug[] = $key;
+        }
+    }
+}
+check(!$txSug && count(\Leads\Suggestions::all('TX')) >= 10, 'Texas suggested searches use Texas motivators' . ($txSug ? ': ' . implode(', ', $txSug) : ''));
+
+$tfile = LEADS_ROOT . '/storage/cache/tarrant_test.csv';
+$tcols = 'account,tad_account,sptb,address,owner1,owner2,mail_address,mail_city,mail_state,mail_zip,exemptions,year_built,sqft,deed_date,land_value,impr_value,delinquent_due,delinquent_years,first_year,lawsuit_number,lawsuit_filed,judgment_date,bankruptcy_filed,homestead,over65,roll_date';
+file_put_contents($tfile, $tcols . "\n"
+    . "T0000000001,T0000001,A,313 N HARDING ST,GARCIA MARIA,,313 N HARDING ST,FORT WORTH,TX,76102,1-3,1950,1200,1990-06-01,15848,45042,6404.89,4,2022,D50187-25,2025-12-09,2026-06-01,,1,1,2026-11-25\n"
+    . "T0000000002,T0000002,M1,1206 E PEACH ST,SMITH JOHN,,PO BOX 161961,PHOENIX,AZ,85001,,,,2001-07-11,11512,0,872.01,1,2025,,,,,0,0,2026-11-25\n"
+    . "T0000000003,T0000003,A,99 OAK ST,OAK ST LAND TRUST,,PO BOX 1,ARLINGTON,TX,76001,,,,2016-07-11,40000,50000,1500.00,2,2024,,,,,0,0,2026-11-25\n");
+try {
+    check(TarrantTaxRoll::import(10000, $tfile) === 3 && TarrantTaxRoll::import(10000, $tfile) === 0, 'Tarrant CSV imports (3 rows), then skips the same file');
+} finally {
+    @unlink($tfile);
+}
+$t1 = Db::one("SELECT * FROM properties WHERE parcel_id = 'TX-TAR-T0000000001'");
+$t2 = Db::one("SELECT * FROM properties WHERE parcel_id = 'TX-TAR-T0000000002'");
+check($t1 && (int)$t1['workspace_id'] === 2 && $t1['county'] === 'TARRANT' && $t1['apn'] === 'T0000001' && $t1['municipality'] === 'FORT WORTH' && $t1['zip'] === '76102'
+    && (int)$t1['is_absentee'] === 0, 'Tarrant property: Kortwin workspace, TAD account as APN, owner-occupied gets the city/zip');
+check($t2 && (int)$t2['is_absentee'] === 1 && (int)$t2['is_out_of_state'] === 1 && $t2['municipality'] === 'TARRANT COUNTY' && str_contains((string)$t2['property_class'], 'VACANT')
+    && (int)Db::val("SELECT is_entity FROM properties WHERE parcel_id = 'TX-TAR-T0000000003'") === 1, 'absentee, out-of-state, vacant mobile home lot, trust owner');
+while (Scoring::rescore(5000) > 0) {
+}
+$t1 = Db::one("SELECT * FROM properties WHERE parcel_id = 'TX-TAR-T0000000001'");
+$t1m = Motivators::evaluate($t1, Db::all("SELECT parcel_id, type, source_ref, event_date, amount, item_count FROM signals WHERE parcel_id = 'TX-TAR-T0000000001' AND active = 1"));
+check(!array_diff(['tx_tax_delinquent', 'tx_tax_years3', 'tx_tax_big', 'tx_tax_suit', 'tx_tax_judgment', 'senior', 'individual'], $t1m), 'Tarrant motivators: delinquent 3+ years, $5k+, suit, judgment, 65+: ' . implode(',', $t1m));
+check((int)$t1['score'] >= 70 && str_contains((string)$t1['score_reasons'], 'Tax lawsuit filed 2025-12-09') && str_contains((string)$t1['score_reasons'], 'Tax judgment'), 'Tarrant scoring: ' . $t1['score'] . ' ' . $t1['score_reasons']);
+$txIds = ['TX-TAR-T0000000001', 'TX-TAR-T0000000002', 'TX-TAR-T0000000003'];
+$wq = static function (array $in) use ($txIds): array {
+    [$w, $p] = LeadQuery::where(LeadQuery::filters($in + ['view' => 'all', 'status' => 'any', 'min' => 0]));
+    return array_column(Db::all("SELECT p.parcel_id FROM properties p WHERE $w AND p.parcel_id IN ('" . implode("','", $txIds) . "') ORDER BY p.parcel_id", $p), 'parcel_id');
+};
+check($wq([]) === [] && $wq(['ws' => 2]) === $txIds && $wq(['ws' => 2, 'm' => ['tx_tax_suit' => 'all']]) === ['TX-TAR-T0000000001']
+    && $wq(['ws' => 2, 'county' => 'TARRANT', 'm' => ['absentee' => 'all']]) === ['TX-TAR-T0000000002'], 'Texas leads only show in the Kortwin workspace; TX motivators and county filter work');
+check(str_ends_with(\Leads\Exports::fullAddress($t1), 'Fort Worth, TX 76102') && str_ends_with(\Leads\Exports::fullAddress(['address' => '1 MAIN ST', 'municipality' => 'DETROIT', 'zip' => '48201']), ', MI 48201'), 'addresses carry the workspace state');
+$_SESSION['ws'] = 2;
+$kd = Campaigns::createDraft('Kortwin test', 'x', $admin);
+check((int)Db::val('SELECT workspace_id FROM campaigns WHERE id = ?', [$kd]) === 2 && Campaigns::add($kd, $txIds, $admin)['added'] === 3
+    && Campaigns::draftCounts($kd, $admin, 'https://leads.test')['leads'] === 3 && in_array($kd, array_map('intval', array_column(Campaigns::all(), 'id')), true), 'a Kortwin campaign draft holds Texas leads');
+$_SESSION['ws'] = 1;
+check(!in_array($kd, array_map('intval', array_column(Campaigns::all(), 'id')), true) && !in_array($kd, array_map('intval', array_column(Campaigns::drafts(), 'id')), true), 'Home Detroit does not see Kortwin campaigns');
+Campaigns::deleteDraft($kd);
+// a new roll without account 2: its signals close
+$tfile2 = LEADS_ROOT . '/storage/cache/tarrant_test2.csv';
+file_put_contents($tfile2, $tcols . "\nT0000000001,T0000001,A,313 N HARDING ST,GARCIA MARIA,,313 N HARDING ST,FORT WORTH,TX,76102,1-3,1950,1200,1990-06-01,15848,45042,6404.89,4,2022,D50187-25,2025-12-09,2026-06-01,,1,1,2026-12-02\n");
+sleep(1);
+try {
+    TarrantTaxRoll::import(10000, $tfile2);
+} finally {
+    @unlink($tfile2);
+}
+check((int)Db::val("SELECT COUNT(*) FROM signals WHERE parcel_id = 'TX-TAR-T0000000002' AND active = 1") === 0
+    && (int)Db::val("SELECT COUNT(*) FROM signals WHERE parcel_id = 'TX-TAR-T0000000001' AND active = 1") === 4, 'a newer roll closes accounts that are no longer delinquent');
+Db::run("DELETE FROM signals WHERE parcel_id LIKE 'TX-TAR-T%'");
+Db::run("DELETE FROM properties WHERE parcel_id LIKE 'TX-TAR-T%'");
+Db::run("DELETE FROM settings WHERE `key` IN ('tarrant_file', 'tarrant_import_started', 'tarrant_roll_date')");
 
 echo PHP_EOL . ($fails ? "$fails check(s) FAILED" : 'All checks passed') . PHP_EOL;
 file_put_contents(LEADS_ROOT . '/storage/cache/smoke_parcel.txt', $a);

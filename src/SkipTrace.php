@@ -102,7 +102,7 @@ final class SkipTrace
         $dm = new DealMachine($key);
         $props = [];
         $in = implode(',', array_fill(0, count($parcelIds), '?'));
-        foreach (Db::all("SELECT parcel_id, county, apn, address, municipality, zip FROM properties WHERE parcel_id IN ($in)", $parcelIds) as $p) {
+        foreach (Db::all("SELECT parcel_id, county, workspace_id, apn, address, municipality, zip FROM properties WHERE parcel_id IN ($in)", $parcelIds) as $p) {
             $props[$p['parcel_id']] = $p;
         }
         if (!$props) {
@@ -157,7 +157,7 @@ final class SkipTrace
                 continue;
             }
             $city = $p['municipality'] && !str_ends_with((string)$p['municipality'], ' COUNTY') ? $p['municipality'] : '';
-            $full = trim($p['address']) . ($city ? ', ' . ucwords(strtolower($city)) : '') . ', MI' . ($p['zip'] ? ' ' . $p['zip'] : '');
+            $full = trim($p['address']) . ($city ? ', ' . ucwords(strtolower($city)) : '') . ', ' . Workspace::state((int)($p['workspace_id'] ?? Workspace::DETROIT)) . ($p['zip'] ? ' ' . $p['zip'] : '');
             $addrMap[$full] = $pid;
         }
         $stillMissing = array_flip($misses);
@@ -214,7 +214,7 @@ final class SkipTrace
     public static function backfillAddresses(int $limit = 250): int
     {
         $props = [];
-        foreach (Db::all('SELECT parcel_id, county, apn, address, municipality, zip FROM properties WHERE dm_matched = 1 AND dm_address IS NULL LIMIT ' . max(1, min(250, $limit))) as $p) {
+        foreach (Db::all('SELECT parcel_id, county, workspace_id, apn, address, municipality, zip FROM properties WHERE dm_matched = 1 AND dm_address IS NULL LIMIT ' . max(1, min(250, $limit))) as $p) {
             $props[$p['parcel_id']] = $p;
         }
         if (!$props) {
@@ -253,7 +253,7 @@ final class SkipTrace
                 continue;
             }
             $city = $p['municipality'] && !str_ends_with((string)$p['municipality'], ' COUNTY') ? $p['municipality'] : '';
-            $addrMap[trim($p['address']) . ($city ? ', ' . ucwords(strtolower($city)) : '') . ', MI' . ($p['zip'] ? ' ' . $p['zip'] : '')] = $pid;
+            $addrMap[trim($p['address']) . ($city ? ', ' . ucwords(strtolower($city)) : '') . ', ' . Workspace::state((int)($p['workspace_id'] ?? Workspace::DETROIT)) . ($p['zip'] ? ' ' . $p['zip'] : '')] = $pid;
         }
         if ($addrMap) {
             $keys = array_keys($addrMap);

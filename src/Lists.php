@@ -31,12 +31,15 @@ final class Lists
     public static function filters(array $list): array
     {
         parse_str((string)$list['query'], $in);
+        $in['ws'] = (int)($list['workspace_id'] ?? Workspace::DETROIT);
         return LeadQuery::filters($in);
     }
 
-    public static function all(): array
+    /** The current workspace's lists. */
+    public static function all(?int $ws = null): array
     {
-        return Db::all('SELECT l.*, u.email AS created_by_email FROM saved_lists l LEFT JOIN users u ON u.id = l.created_by ORDER BY l.sort_order, l.id');
+        return Db::all('SELECT l.*, u.email AS created_by_email FROM saved_lists l LEFT JOIN users u ON u.id = l.created_by
+                        WHERE l.workspace_id = ? ORDER BY l.sort_order, l.id', [$ws ?? Workspace::current()]);
     }
 
     /**
@@ -61,20 +64,32 @@ final class Lists
     /** Working-pool leads (open, any score) per motivator, for the counts shown in the Leads page picker. */
     public static function countMotivators(): array
     {
-        [$where, $params] = LeadQuery::where(LeadQuery::filters(['min' => 0]));
-        $counts = [];
-        foreach (array_keys(Motivators::all()) as $k) {
-            [$sql, $args] = Motivators::sql($k);
-            $counts[$k] = (int)Db::val("SELECT COUNT(*) FROM properties p WHERE $where AND ($sql)", [...$params, ...$args]);
+        $mine = [];
+        foreach (Workspace::all() as $wsId => $w) {
+            [$where, $params] = LeadQuery::where(LeadQuery::filters(['min' => 0, 'ws' => $wsId]));
+            $counts = [];
+            foreach (array_keys(Motivators::forState($w['state'])) as $k) {
+                [$sql, $args] = Motivators::sql($k);
+                $counts[$k] = (int)Db::val("SELECT COUNT(*) FROM properties p WHERE $where AND ($sql)", [...$params, ...$args]);
+            }
+            Db::setSetting(self::countsKey('motivator_counts', $wsId), (string)json_encode(['at' => gmdate('Y-m-d H:i:s'), 'counts' => $counts]));
+            if ($wsId === Workspace::current()) {
+                $mine = $counts;
+            }
         }
-        Db::setSetting('motivator_counts', (string)json_encode(['at' => gmdate('Y-m-d H:i:s'), 'counts' => $counts]));
-        return $counts;
+        return $mine; // the current workspace's counts
+    }
+
+    /** Settings key for a per-workspace cached value (workspace 1 keeps the original key). */
+    public static function countsKey(string $base, int $ws): string
+    {
+        return $ws === Workspace::DETROIT ? $base : $base . '_ws' . $ws;
     }
 
     /** @return array{at:?string, counts:array<string,int>} last computed motivator counts */
     public static function motivatorCounts(): array
     {
-        $d = json_decode((string)Db::setting('motivator_counts', ''), true);
+        $d = json_decode((string)Db::setting(self::countsKey('motivator_counts', Workspace::current()), ''), true);
         return ['at' => $d['at'] ?? null, 'counts' => $d['counts'] ?? []];
     }
 

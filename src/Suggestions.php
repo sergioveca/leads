@@ -19,10 +19,13 @@ final class Suggestions
         'traced' => 'After skip trace',
     ];
 
-    /** @return array<string, array{group:string, name:string, why:string, query:array}> */
-    public static function all(): array
+    /** @return array<string, array{group:string, name:string, why:string, query:array}> for a state's workspace */
+    public static function all(?string $state = null): array
     {
         $person = ['none' => ['entity']];
+        if (($state ?? Workspace::state()) === 'TX') {
+            return self::texas($person);
+        }
         return [
             'hot_people' => ['group' => 'best', 'name' => 'Hot leads: individuals, houses (score 70+)',
                 'why' => 'Every red lead owned by a person, houses only. The broadest high-quality list: start here when you need volume.',
@@ -92,6 +95,49 @@ final class Suggestions
         ];
     }
 
+    /** Texas (county tax roll signals + DealMachine equity). */
+    private static function texas(array $person): array
+    {
+        return [
+            'tx_hot_people' => ['group' => 'best', 'name' => 'Hot leads: individuals, houses (score 70+)',
+                'why' => 'Every red lead owned by a person, houses only. Start here when you need volume.',
+                'query' => $person + ['min' => 70, 'ptype' => 'house']],
+            'tx_stacked2' => ['group' => 'best', 'name' => 'Stacked distress: 2+ problems',
+                'why' => 'Two or more different problems on one property (back taxes plus an estate owner, lawsuit…).',
+                'query' => $person + ['stack' => 2]],
+            'tx_judgment' => ['group' => 'deadline', 'name' => 'Tax judgment: sale can be scheduled',
+                'why' => 'The county already won the tax suit: the property can go to the monthly constable/sheriff tax sale. Highest urgency.',
+                'query' => $person + ['all' => ['tx_tax_judgment']]],
+            'tx_suit' => ['group' => 'deadline', 'name' => 'Tax lawsuit filed',
+                'why' => 'The taxing units sued to foreclose. The owner has months, not years: sell, pay, or lose it.',
+                'query' => $person + ['all' => ['tx_tax_suit']]],
+            'tx_estate' => ['group' => 'life', 'name' => 'Estate / heirs, behind on taxes',
+                'why' => 'Owner of record is an estate or heirs and nobody is paying the taxes: the classic inherited "don\'t want it" house.',
+                'query' => ['all' => ['estate_owner', 'tx_tax_delinquent']]],
+            'tx_senior' => ['group' => 'life', 'name' => 'Seniors (65+) behind on taxes',
+                'why' => 'Over-65 exemption and unpaid taxes: often ready to downsize. Texas lets seniors defer taxes, so lead with help, not pressure.',
+                'query' => ['all' => ['senior', 'tx_tax_delinquent']]],
+            'tx_absentee' => ['group' => 'landlord', 'name' => 'Absentee owners behind on taxes',
+                'why' => 'No homestead and the tax bill goes elsewhere: landlords or heirs not living there.',
+                'query' => $person + ['all' => ['absentee', 'tx_tax_delinquent']]],
+            'tx_out_of_state' => ['group' => 'landlord', 'name' => 'Out-of-state owners behind on taxes',
+                'why' => 'Owner lives outside Texas and owes back taxes: hard to manage from afar.',
+                'query' => $person + ['all' => ['out_of_state', 'tx_tax_delinquent']]],
+            'tx_long_absentee' => ['group' => 'landlord', 'name' => 'Owned 20+ years, absentee, behind',
+                'why' => 'Long ownership usually means high equity; absentee plus back taxes means a tired owner.',
+                'query' => $person + ['all' => ['long_owned', 'absentee', 'tx_tax_delinquent']]],
+            'tx_years3' => ['group' => 'condition', 'name' => 'Unpaid 3+ years',
+                'why' => 'Three or more tax years unpaid: the owner has stopped paying, often a sign the house is neglected or vacant.',
+                'query' => $person + ['all' => ['tx_tax_years3']]],
+            'tx_equity' => ['group' => 'traced', 'name' => 'High equity, behind on taxes (traced)',
+                'why' => 'DealMachine shows 50%+ equity and taxes are delinquent: room for a discount.',
+                'query' => ['all' => ['high_equity', 'tx_tax_delinquent']]],
+            'tx_free_clear' => ['group' => 'traced', 'name' => 'Free and clear, behind on taxes (traced)',
+                'why' => 'No mortgage, so the county is the only lienholder: the easiest deals to structure.',
+                'query' => ['all' => ['free_clear', 'tx_tax_delinquent']]],
+        ];
+    }
+
     /** Query string for the Leads page (includes s=<key> so the page can show the explanation). */
     public static function url(string $key): string
     {
@@ -102,18 +148,24 @@ final class Suggestions
     /** Recounts every suggestion over the working pool (hourly, with saved lists). */
     public static function countAll(): array
     {
-        $counts = [];
-        foreach (self::all() as $key => $s) {
-            [$where, $params] = LeadQuery::where(LeadQuery::filters($s['query']));
-            $counts[$key] = (int)Db::val("SELECT COUNT(*) FROM properties p WHERE $where", $params);
+        $mine = [];
+        foreach (Workspace::all() as $wsId => $w) {
+            $counts = [];
+            foreach (self::all($w['state']) as $key => $s) {
+                [$where, $params] = LeadQuery::where(LeadQuery::filters($s['query'] + ['ws' => $wsId]));
+                $counts[$key] = (int)Db::val("SELECT COUNT(*) FROM properties p WHERE $where", $params);
+            }
+            Db::setSetting(Lists::countsKey('suggestion_counts', $wsId), (string)json_encode(['at' => gmdate('Y-m-d H:i:s'), 'counts' => $counts]));
+            if ($wsId === Workspace::current()) {
+                $mine = $counts;
+            }
         }
-        Db::setSetting('suggestion_counts', (string)json_encode(['at' => gmdate('Y-m-d H:i:s'), 'counts' => $counts]));
-        return $counts;
+        return $mine; // the current workspace's counts
     }
 
     /** @return array<string,int> */
     public static function counts(): array
     {
-        return json_decode((string)Db::setting('suggestion_counts', ''), true)['counts'] ?? [];
+        return json_decode((string)Db::setting(Lists::countsKey('suggestion_counts', Workspace::current()), ''), true)['counts'] ?? [];
     }
 }

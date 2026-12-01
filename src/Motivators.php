@@ -36,6 +36,21 @@ final class Motivators
         $sig = static fn(string $type, string $extra = ''): string =>
             "EXISTS (SELECT 1 FROM signals s WHERE s.parcel_id = p.parcel_id AND s.active = 1 AND s.type = '$type'$extra)";
         return $m = [
+            // ---- Texas (county tax rolls; Kortwin workspace)
+            'tx_tax_delinquent' => ['label' => 'Tax delinquent', 'group' => 'distress', 'state' => 'TX', 'hint' => 'Prior-year property taxes unpaid (county tax roll)',
+                'sql' => $sig('tax_delinquent')],
+            'tx_tax_years3' => ['label' => 'Delinquent 3+ years', 'group' => 'distress', 'state' => 'TX', 'hint' => 'Taxes unpaid for three or more tax years',
+                'sql' => $sig('tax_delinquent', ' AND s.item_count >= 3')],
+            'tx_tax_big' => ['label' => 'Owes $5k+ in back taxes', 'group' => 'distress', 'state' => 'TX', 'hint' => 'Delinquent tax balance of $5,000 or more (before penalties)',
+                'sql' => $sig('tax_delinquent', ' AND s.amount >= ' . self::BIG_TAX)],
+            'tx_tax_suit' => ['label' => 'Tax lawsuit filed', 'group' => 'distress', 'state' => 'TX', 'hint' => 'The taxing units sued to foreclose: Texas tax foreclosure in progress',
+                'sql' => $sig('tax_suit')],
+            'tx_tax_judgment' => ['label' => 'Tax judgment (sale coming)', 'group' => 'distress', 'state' => 'TX', 'hint' => 'Judgment for the back taxes: the property can be sold at a constable/sheriff tax sale',
+                'sql' => $sig('tax_judgment')],
+            'senior' => ['label' => 'Owner 65+', 'group' => 'owner', 'state' => 'TX', 'hint' => 'Over-65 tax exemption on the account',
+                'sql' => $sig('over65')],
+
+            // ---- Michigan (Wayne/Macomb lists, City of Detroit data; Home Detroit workspace)
             'tax_pending' => ['label' => 'Tax foreclosure pending', 'group' => 'distress', 'hint' => "On the current Treasurer list; loses the house on March 31 unless they pay",
                 'sql' => $sig('tax_forfeiture', ' AND s.event_date >= CURDATE()')],
             'tax' => ['label' => 'Tax foreclosure list (any year)', 'group' => 'distress', 'hint' => 'On any Wayne County forfeiture list Leads has loaded',
@@ -62,7 +77,7 @@ final class Motivators
                 'sql' => '(p.owner1 REGEXP ? OR p.owner2 REGEXP ?)', 'params' => [self::ESTATE_RE, self::ESTATE_RE]],
             'absentee' => ['label' => 'Absentee owner', 'group' => 'owner', 'hint' => 'Tax bill mailed somewhere else (or DealMachine: not owner-occupied)',
                 'sql' => '(p.is_absentee = 1 OR p.dm_owner_occupied = 0)'],
-            'out_of_state' => ['label' => 'Out-of-state owner', 'group' => 'owner', 'hint' => 'Mailing address outside Michigan',
+            'out_of_state' => ['label' => 'Out-of-state owner', 'group' => 'owner', 'state' => '', 'hint' => 'Mailing address outside the state',
                 'sql' => 'p.is_out_of_state = 1'],
             'landlord' => ['label' => 'Registered rental (landlord)', 'group' => 'owner', 'hint' => 'On the Detroit rental registry',
                 'sql' => $sig('rental')],
@@ -79,6 +94,19 @@ final class Motivators
         ];
     }
 
+    /** Michigan-only motivators (Detroit / Wayne / Macomb sources); the rest without 'state' work everywhere. */
+    private const MI_ONLY = ['tax_pending', 'tax', 'tax_multi', 'tax_big', 'sheriff_sale', 'blight', 'fire', 'vacant', 'demolition',
+        'rental_noncompliant', 'inherited', 'landlord'];
+
+    /** Motivators that have data in a state's workspace (the Leads page picker and counts). */
+    public static function forState(string $state): array
+    {
+        return array_filter(self::all(), static function (array $m, string $k) use ($state): bool {
+            $only = $m['state'] ?? (in_array($k, self::MI_ONLY, true) ? 'MI' : '');
+            return $only === '' || $only === $state;
+        }, ARRAY_FILTER_USE_BOTH);
+    }
+
     /** Display name of a raw signal row (lead page). */
     public static function signalLabel(array $s): string
     {
@@ -92,6 +120,10 @@ final class Motivators
             'rental_cert' => 'Certificate of compliance',
             'sheriff_sale' => "Mortgage foreclosure (sheriff's deed)",
             'inherited' => 'Estate transfer',
+            'tax_delinquent' => 'Delinquent property taxes',
+            'tax_suit' => 'Tax lawsuit filed',
+            'tax_judgment' => 'Tax judgment',
+            'over65' => 'Over-65 exemption',
             default => (string)$s['type'],
         };
     }
@@ -108,6 +140,9 @@ final class Motivators
             'rental_cert' => 'Active, expires ' . ($s['event_date'] ?? '?'),
             'sheriff_sale' => 'Sold at sheriff sale for ' . money($s['amount']) . ' (' . ($s['details'] ?? '') . '). Redemption about 6 months from sale.',
             'inherited' => ($s['details'] ?? '') . ($s['amount'] !== null ? ' for ' . money($s['amount']) : ''),
+            'tax_delinquent' => 'Owes ' . money($s['amount']) . ' in back taxes (before penalties) · ' . $n . ' tax year(s) unpaid'
+                . (!empty($s['details']) ? ' · ' . $s['details'] : ''),
+            'tax_suit', 'tax_judgment' => ($s['event_date'] ?? '') . (!empty($s['details']) ? ' · ' . $s['details'] : ''),
             default => (string)($s['details'] ?? ''),
         };
     }
@@ -124,7 +159,7 @@ final class Motivators
     public static function stackable(): array
     {
         $keys = array_keys(array_filter(self::all(), static fn($m) => in_array($m['group'], ['distress', 'life'], true)));
-        return array_values(array_diff($keys, ['tax_pending', 'tax_multi', 'tax_big']));
+        return array_values(array_diff($keys, ['tax_pending', 'tax_multi', 'tax_big', 'tx_tax_years3', 'tx_tax_big']));
     }
 
     /** @return array{0:string,1:array} SQL condition + params for one motivator */
@@ -179,6 +214,22 @@ final class Motivators
                 }
             }
         }
+        if ($has('tax_delinquent')) {
+            $out[] = 'tx_tax_delinquent';
+            foreach ($by['tax_delinquent'] as $s) {
+                if ((int)($s['item_count'] ?? 0) >= 3) {
+                    $out[] = 'tx_tax_years3';
+                }
+                if (($s['amount'] ?? null) !== null && (float)$s['amount'] >= self::BIG_TAX) {
+                    $out[] = 'tx_tax_big';
+                }
+            }
+        }
+        foreach (['tax_suit' => 'tx_tax_suit', 'tax_judgment' => 'tx_tax_judgment', 'over65' => 'senior'] as $t => $k) {
+            if ($has($t)) {
+                $out[] = $k;
+            }
+        }
         $redemptionFrom = gmdate('Y-m-d', strtotime($today . ' UTC') - self::REDEMPTION_DAYS * 86400);
         foreach ($by['sheriff_sale'] ?? [] as $s) {
             if (($s['event_date'] ?? '') >= $redemptionFrom) {
@@ -218,7 +269,7 @@ final class Motivators
             $out[] = 'free_clear';
         }
         // registry order
-        return array_values(array_intersect(array_keys(self::all()), $out));
+        return array_values(array_intersect(array_keys(self::all()), array_unique($out)));
     }
 
     /** Number of distinct stackable situations (tax counts once). */

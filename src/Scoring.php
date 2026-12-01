@@ -87,6 +87,32 @@ final class Scoring
             $by[$x['type']][] = $x;
         }
         $latest = static fn(string $t): string => (string)max(array_column($by[$t] ?? [], 'event_date') ?: ['']);
+        // Texas tax roll (Kortwin): delinquent taxes, the county's lawsuit, then the judgment before the tax sale
+        if (in_array('tx_tax_delinquent', $m, true)) {
+            $d = $by['tax_delinquent'][0];
+            $s += 25;
+            $r[] = sprintf('Delinquent property taxes: $%s, %d year(s) (+25)', number_format((float)$d['amount']), (int)$d['item_count']);
+            if (in_array('tx_tax_years3', $m, true)) {
+                $s += 10;
+                $r[] = 'Unpaid 3+ years (+10)';
+            }
+            if (in_array('tx_tax_big', $m, true)) {
+                $s += 5;
+                $r[] = 'Owes $5k+ in back taxes (+5)';
+            }
+        }
+        if (in_array('tx_tax_suit', $m, true)) {
+            $s += 20;
+            $r[] = 'Tax lawsuit filed ' . $latest('tax_suit') . ': tax foreclosure in progress (+20)';
+        }
+        if (in_array('tx_tax_judgment', $m, true)) {
+            $s += 20;
+            $r[] = 'Tax judgment ' . $latest('tax_judgment') . ': tax sale can be scheduled (+20)';
+        }
+        if (in_array('senior', $m, true)) {
+            $s += 5;
+            $r[] = 'Owner 65+ (+5)';
+        }
         if (in_array('sheriff_sale', $m, true)) {
             $until = date('M j, Y', strtotime($latest('sheriff_sale') . ' +6 months'));
             $s += 40;
