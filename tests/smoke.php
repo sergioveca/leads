@@ -301,7 +301,7 @@ $lookups = [];
 });
 check(($pf['seller-contact'] ?? null) === [555] && ($pf['lead-manager'] ?? null) === [777] && ($pf['lead-source'] ?? null) === [12], 'Podio: app reference, contact lookup, category by label text (case/spacing ignored)');
 check(($pf['value'] ?? null) === ['value' => '85000', 'currency' => 'USD'] && ($pf['beds'] ?? null) === '3' && ($pf['occ'] ?? null) === [21], 'Podio: money, number, category candidate list');
-check(($pf['phone'] ?? null) === [['type' => 'mobile', 'value' => '+13135550001']] && ($pf['came-in'] ?? null) === ['start' => '2026-11-25 10:30:00'] && ($pf['motivation'] ?? '') === 'Tax foreclosure', 'Podio: phone as mobile, date, text');
+check(($pf['phone'] ?? null) === [['type' => 'mobile', 'value' => '3135550001']] && ($pf['came-in'] ?? null) === ['start' => '2026-11-25 10:30:00'] && ($pf['motivation'] ?? '') === 'Tax foreclosure', 'Podio: phone as mobile (10 digits, no +1), date, text');
 check(!isset($pf['calc']) && count($pw) === 2 && str_contains(implode('|', $pw), 'Not A Field') && str_contains(implode('|', $pw), 'Avg Value'), 'Podio: calculated and unknown fields reported, empty skipped: ' . json_encode($pw));
 
 $thread = [

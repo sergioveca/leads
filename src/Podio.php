@@ -196,7 +196,8 @@ final class Podio
                 return (string)$first;
             case 'phone':
                 $d = substr(preg_replace('/\D/', '', (string)$first) ?? '', -10);
-                return strlen($d) === 10 ? [['type' => 'mobile', 'value' => '+1' . $d]] : null;
+                // 10 digits, no +1: how Home Detroit's Podio stores numbers
+                return strlen($d) === 10 ? [['type' => 'mobile', 'value' => $d]] : null;
             case 'email':
                 return str_contains((string)$first, '@') ? [['type' => 'work', 'value' => (string)$first]] : null;
             case 'app':
