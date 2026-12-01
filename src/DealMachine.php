@@ -51,11 +51,20 @@ final class DealMachine
     /** @param string[] $apns max 250, all in one county */
     public function enrichByApn(array $apns, string $audience = 'owners', string $fips = self::WAYNE_FIPS): array
     {
-        return $this->call('POST', '/enrichment/apn', [
-            'data' => array_map(static fn($a) => ['apn' => $a], array_values($apns)),
+        return $this->call('POST', '/enrichment/apn', self::apnPayload($apns, $audience, $fips));
+    }
+
+    /**
+     * Request body for an APN lookup. APNs are always sent as strings: all-digit APNs (Tarrant's TAD accounts)
+     * become integers when PHP uses them as array keys, and DealMachine rejects numbers.
+     */
+    public static function apnPayload(array $apns, string $audience, string $fips): array
+    {
+        return [
+            'data' => array_map(static fn($a) => ['apn' => (string)$a], array_values($apns)),
             'location' => ['type' => 'county', 'code' => $fips],
             'contact_audience' => $audience,
-        ]);
+        ];
     }
 
     /** @param string[] $addresses full addresses, max 250 */
