@@ -519,6 +519,25 @@ check((int)Db::val('SELECT workspace_id FROM campaigns WHERE id = ?', [$kd]) ===
 $_SESSION['ws'] = 1;
 check(!in_array($kd, array_map('intval', array_column(Campaigns::all(), 'id')), true) && !in_array($kd, array_map('intval', array_column(Campaigns::drafts(), 'id')), true), 'Home Detroit does not see Kortwin campaigns');
 Campaigns::deleteDraft($kd);
+// Dallas tax roll: same importer, property city/zip given by the appraisal district (absentee owner too)
+$dfile = LEADS_ROOT . '/storage/cache/dallas_test.csv';
+file_put_contents($dfile, $tcols . ",city,zip\n"
+    . "D0000000000000001,D0000000000000001,A20,11412 ELAM CIR,FRIENDS PROPERTIES LLC,,13111 N CENTRAL EXPY STE 150,DALLAS,TX,75243,,1953,1100,2018-05-23,20000,60000,12361.49,4,2022,TX-26-00498,2026-01-01,,,0,0,2026-11-30,BALCH SPRINGS,75180\n");
+try {
+    check(\Leads\Sources\DallasTaxRoll::import(12000, $dfile) === 1, 'Dallas CSV imports');
+} finally {
+    @unlink($dfile);
+}
+$d1 = Db::one("SELECT * FROM properties WHERE parcel_id = 'TX-DAL-D0000000000000001'");
+check($d1 && (int)$d1['workspace_id'] === 2 && $d1['county'] === 'DALLAS' && $d1['municipality'] === 'BALCH SPRINGS' && $d1['zip'] === '75180'
+    && (int)$d1['is_absentee'] === 1 && (int)$d1['is_entity'] === 1 && str_contains((string)$d1['property_class'], 'MOBILE HOME')
+    && (int)Db::val("SELECT COUNT(*) FROM signals WHERE parcel_id = 'TX-DAL-D0000000000000001' AND source = 'Dallas County Tax Office' AND type IN ('tax_delinquent', 'tax_suit') AND active = 1") === 2
+    && Db::setting('dallas_roll_date') === '2026-11-30', 'Dallas property: Kortwin, property city/zip from DCAD, absentee LLC, delinquent + suit signals');
+$dq = static function (array $in): array {
+    [$w, $p] = LeadQuery::where(LeadQuery::filters($in + ['view' => 'all', 'status' => 'any', 'min' => 0]));
+    return array_column(Db::all("SELECT p.parcel_id FROM properties p WHERE $w AND p.parcel_id LIKE 'TX-%'", $p), 'parcel_id');
+};
+check($dq(['ws' => 2, 'county' => 'DALLAS']) === ['TX-DAL-D0000000000000001'] && !in_array('TX-DAL-D0000000000000001', $dq(['ws' => 1]), true), 'Dallas leads show in Kortwin with the county filter');
 // a new roll without account 2: its signals close
 $tfile2 = LEADS_ROOT . '/storage/cache/tarrant_test2.csv';
 file_put_contents($tfile2, $tcols . "\nT0000000001,T0000001,A,313 N HARDING ST,GARCIA MARIA,,313 N HARDING ST,FORT WORTH,TX,76102,1-3,1950,1200,1990-06-01,15848,45042,6404.89,4,2022,D50187-25,2025-12-09,2026-06-01,,1,1,2026-12-02\n");
@@ -529,10 +548,11 @@ try {
     @unlink($tfile2);
 }
 check((int)Db::val("SELECT COUNT(*) FROM signals WHERE parcel_id = 'TX-TAR-T0000000002' AND active = 1") === 0
-    && (int)Db::val("SELECT COUNT(*) FROM signals WHERE parcel_id = 'TX-TAR-T0000000001' AND active = 1") === 4, 'a newer roll closes accounts that are no longer delinquent');
-Db::run("DELETE FROM signals WHERE parcel_id LIKE 'TX-TAR-T%'");
-Db::run("DELETE FROM properties WHERE parcel_id LIKE 'TX-TAR-T%'");
-Db::run("DELETE FROM settings WHERE `key` IN ('tarrant_file', 'tarrant_import_started', 'tarrant_roll_date')");
+    && (int)Db::val("SELECT COUNT(*) FROM signals WHERE parcel_id = 'TX-TAR-T0000000001' AND active = 1") === 4
+    && (int)Db::val("SELECT COUNT(*) FROM signals WHERE parcel_id = 'TX-DAL-D0000000000000001' AND active = 1") === 2, 'a newer roll closes accounts that are no longer delinquent (that county only)');
+Db::run("DELETE FROM signals WHERE parcel_id LIKE 'TX-TAR-T%' OR parcel_id LIKE 'TX-DAL-D%'");
+Db::run("DELETE FROM properties WHERE parcel_id LIKE 'TX-TAR-T%' OR parcel_id LIKE 'TX-DAL-D%'");
+Db::run("DELETE FROM settings WHERE `key` IN ('tarrant_file', 'tarrant_import_started', 'tarrant_roll_date', 'dallas_file', 'dallas_import_started', 'dallas_roll_date')");
 
 echo PHP_EOL . ($fails ? "$fails check(s) FAILED" : 'All checks passed') . PHP_EOL;
 file_put_contents(LEADS_ROOT . '/storage/cache/smoke_parcel.txt', $a);

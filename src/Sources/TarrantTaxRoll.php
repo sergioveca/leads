@@ -15,32 +15,35 @@ use Leads\Workspace;
  * - signals: tax_delinquent (amount, years), tax_suit (lawsuit filed), tax_judgment, over65 (exemption)
  * When a whole new roll has been imported, signals from older rolls that are no longer delinquent are closed.
  */
-final class TarrantTaxRoll
+class TarrantTaxRoll
 {
     public const JOB = 'tarrant_taxroll';
     public const SOURCE = 'Tarrant County Tax Office';
     public const PREFIX = 'TX-TAR-';
+    public const COUNTY = 'TARRANT';
+    /** settings keys: <KEY>_file, <KEY>_import_started, <KEY>_roll_date */
+    public const KEY = 'tarrant';
 
     public static function file(): string
     {
-        return LEADS_ROOT . '/data/tx/tarrant_tax_delinquent.csv';
+        return LEADS_ROOT . '/data/tx/' . static::KEY . '_tax_delinquent.csv';
     }
 
     /** Imports up to $maxRows rows of the current CSV. Returns rows imported. */
     public static function import(int $maxRows = 10000, ?string $file = null): int
     {
-        $file ??= self::file();
+        $file ??= static::file();
         if (!is_file($file)) {
             return 0;
         }
         $sig = filesize($file) . ':' . md5_file($file);
-        $state = (string)Db::setting('tarrant_file', '');
+        $state = (string)Db::setting(static::KEY . '_file', '');
         if ($state === 'done:' . $sig) {
             return 0;
         }
         $offset = str_starts_with($state, $sig . ':row:') ? (int)substr($state, strlen($sig . ':row:')) : 0;
         if ($offset === 0) {
-            Db::setSetting('tarrant_import_started', gmdate('Y-m-d H:i:s'));
+            Db::setSetting(static::KEY . '_import_started', gmdate('Y-m-d H:i:s'));
         }
         $fh = fopen($file, 'rb');
         if (!$fh) {
@@ -51,7 +54,7 @@ final class TarrantTaxRoll
         $total = 0;
         $props = $signals = [];
         $now = gmdate('Y-m-d H:i:s');
-        $ws = Workspace::forCounty('TARRANT');
+        $ws = Workspace::forCounty(static::COUNTY);
         $rollDate = '';
         while (($row = fgetcsv($fh, 0, ',', '"', '\\')) !== false) {
             if ($i++ < $offset || count($row) !== count($head)) {
@@ -66,7 +69,7 @@ final class TarrantTaxRoll
                 self::flush($props, $signals);
                 $total += count($props);
                 $props = $signals = [];
-                Db::setSetting('tarrant_file', $sig . ':row:' . $i);
+                Db::setSetting(static::KEY . '_file', $sig . ':row:' . $i);
                 if ($total >= $maxRows) {
                     fclose($fh);
                     return $total;
@@ -77,25 +80,25 @@ final class TarrantTaxRoll
         self::flush($props, $signals);
         $total += count($props);
         // a full roll is in: close signals that were not on it (taxes paid, suit dismissed…)
-        $started = (string)Db::setting('tarrant_import_started', $now);
+        $started = (string)Db::setting(static::KEY . '_import_started', $now);
         $closed = Db::run(
             "UPDATE signals SET active = 0 WHERE source = ? AND active = 1 AND last_seen_at < ?",
-            [self::SOURCE, $started]
+            [static::SOURCE, $started]
         )->rowCount();
         if ($closed > 0) {
-            Db::run("UPDATE properties p SET needs_score = 1 WHERE p.county = 'TARRANT' AND p.parcel_id IN
-                     (SELECT s.parcel_id FROM signals s WHERE s.source = ? AND s.active = 0 AND s.last_seen_at < ?)", [self::SOURCE, $started]);
+            Db::run("UPDATE properties p SET needs_score = 1 WHERE p.county = ? AND p.parcel_id IN
+                     (SELECT s.parcel_id FROM signals s WHERE s.source = ? AND s.active = 0 AND s.last_seen_at < ?)", [static::COUNTY, static::SOURCE, $started]);
         }
-        Db::setSetting('tarrant_file', 'done:' . $sig);
-        Db::setSetting('tarrant_roll_date', $rollDate);
-        Log::info("Tarrant tax roll $rollDate imported; $closed signals closed");
+        Db::setSetting(static::KEY . '_file', 'done:' . $sig);
+        Db::setSetting(static::KEY . '_roll_date', $rollDate);
+        Log::info(static::COUNTY . " tax roll $rollDate imported; $closed signals closed");
         return $total;
     }
 
     /** @return array{0:array,1:array} property row and its signal rows */
     public static function rows(array $r, int $ws, string $now): array
     {
-        $pid = self::PREFIX . trim((string)$r['account']);
+        $pid = static::PREFIX . trim((string)$r['account']);
         $addr = trim((string)$r['address']);
         $mail = trim((string)$r['mail_address']);
         $mailState = strtoupper(trim((string)$r['mail_state']));
@@ -104,17 +107,21 @@ final class TarrantTaxRoll
         $sameAddr = $addr !== '' && !DetroitParcels::absentee($addr, $mail);
         $absentee = !$homestead && $addr !== '' && $mail !== '' && !$sameAddr;
         $sptb = (string)$r['sptb'];
-        $type = str_starts_with($sptb, 'M') ? 'MOBILE HOME' : (str_starts_with($sptb, 'B') ? 'MULTIFAMILY' : 'SINGLE FAMILY');
+        $type = (str_starts_with($sptb, 'M') || $sptb === 'A20') ? 'MOBILE HOME' : (str_starts_with($sptb, 'B') ? 'MULTIFAMILY' : 'SINGLE FAMILY');
         $improved = (int)$r['impr_value'] > 0;
         $owner1 = trim((string)$r['owner1']);
+        $city = strtoupper(trim((string)($r['city'] ?? '')));
+        $zip = substr(trim((string)($r['zip'] ?? '')), 0, 5);
         $p = [
             'parcel_id' => $pid,
-            'county' => 'TARRANT',
+            'county' => static::COUNTY,
             'workspace_id' => $ws,
             'apn' => trim((string)$r['tad_account']) ?: null,
-            'municipality' => $sameAddr && trim((string)$r['mail_city']) !== '' ? mb_substr(strtoupper(trim((string)$r['mail_city'])), 0, 80) : 'TARRANT COUNTY',
+            // property city/zip: given (Dallas, from the appraisal district) or the owner's when they live there
+            'municipality' => $city !== '' ? mb_substr($city, 0, 80)
+                : ($sameAddr && trim((string)$r['mail_city']) !== '' ? mb_substr(strtoupper(trim((string)$r['mail_city'])), 0, 80) : static::COUNTY . ' COUNTY'),
             'address' => mb_substr($addr, 0, 190),
-            'zip' => $sameAddr ? (substr(trim((string)$r['mail_zip']), 0, 5) ?: null) : null,
+            'zip' => $zip !== '' ? $zip : ($sameAddr ? (substr(trim((string)$r['mail_zip']), 0, 5) ?: null) : null),
             'owner1' => mb_substr($owner1, 0, 190) ?: null,
             'owner2' => mb_substr(trim((string)$r['owner2']), 0, 190) ?: null,
             'mail_address' => mb_substr($mail, 0, 190) ?: null,
@@ -135,7 +142,7 @@ final class TarrantTaxRoll
             'needs_score' => 1,
         ];
         $sig = static fn(string $type, string $ref, ?float $amount, ?int $count, ?string $date, string $details): array => [
-            'parcel_id' => $pid, 'type' => $type, 'source' => self::SOURCE, 'source_ref' => $ref, 'amount' => $amount,
+            'parcel_id' => $pid, 'type' => $type, 'source' => static::SOURCE, 'source_ref' => $ref, 'amount' => $amount,
             'item_count' => $count, 'event_date' => $date ?: null, 'details' => mb_substr($details, 0, 2000), 'active' => 1,
             'first_seen_at' => $now, 'last_seen_at' => $now,
         ];

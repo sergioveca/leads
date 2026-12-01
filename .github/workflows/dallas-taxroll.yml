@@ -1,0 +1,75 @@
+# Kortwin (TX) workspace: loads Dallas County's weekly tax roll (TRW) automatically.
+# Weekly: download the Tax Office's trwfile.NNN.zip (posted Mondays) and the appraisal district's current data
+# file (DCAD<year>_CURRENT.ZIP: property class, address, values), keep the delinquent residential accounts and
+# commit data/tx/dallas_tax_delinquent.csv to main. The push deploys to leads.4-return.com and the scheduled
+# run imports it (Sources\DallasTaxRoll, resumable).
+name: Dallas tax roll
+
+on:
+  schedule:
+    - cron: "11 15 * * 2" # Tuesdays, ~9 a.m. Texas (the roll is posted Monday)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Parse and validate only, commit nothing"
+        type: boolean
+        default: false
+      force:
+        description: "Re-parse even if this roll was already loaded"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: dallas-taxroll
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Fetch, parse and validate
+        id: dallas
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -o pipefail
+          args=()
+          [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+          [ "$FORCE" = "true" ] && args+=(--force)
+          python3 tools/fetch_dallas_taxroll.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit the new roll
+        if: steps.dallas.outputs.changed == 'true'
+        env:
+          ROWS: ${{ steps.dallas.outputs.rows }}
+          ROLL: ${{ steps.dallas.outputs.roll }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/tx/
+          if git diff --cached --quiet; then echo "No change to commit"; exit 0; fi
+          git commit -m "Dallas tax roll (automatic): $ROLL, $ROWS delinquent residential accounts"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: Open an issue on failure
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Dallas tax roll import failed"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number -q '.[0].number')
+          body="The weekly Dallas tax roll job failed on $(date -u +%F). Run log: $RUN_URL
+          Likely causes: the county page or file layout changed, or the county or DCAD site blocked the runner."
+          if [ -n "$open" ]; then gh issue comment "$open" --body "$body"; else gh issue create --title "$title" --body "$body" --assignee "${{ github.repository_owner }}"; fi

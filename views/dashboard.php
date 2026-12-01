@@ -12,6 +12,7 @@
   <div class="kpi"><b><?= number_format($stats['tax']) ?></b><span>Tax delinquent (county tax rolls)</span></div>
   <div class="kpi"><b><?= number_format($stats['blight']) ?></b><span>Tax lawsuit filed</span></div>
   <div class="kpi"><b><?= e(\Leads\Db::setting('tarrant_roll_date') ?: '—') ?></b><span>Tarrant tax roll loaded</span></div>
+  <div class="kpi"><b><?= e(\Leads\Db::setting('dallas_roll_date') ?: '—') ?></b><span>Dallas tax roll loaded</span></div>
   <?php else: ?>
   <div class="kpi"><b><?= number_format($stats['tax']) ?></b><span>On Treasurer foreclosure lists</span></div>
   <div class="kpi"><b><?= number_format($stats['blight']) ?></b><span>With open blight tickets</span></div>
