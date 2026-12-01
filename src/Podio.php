@@ -110,12 +110,19 @@ final class Podio
         return strtolower(trim((string)preg_replace('/\s+/', ' ', $label)));
     }
 
-    /** The app's field with this label (case and spacing ignored), or null. */
+    /** The app's field with this label (case and spacing ignored), or null. "Email" also finds the app's email field by type. */
     public static function field(array $app, string $label): ?array
     {
         foreach ($app['fields'] as $f) {
             if (self::norm($f['label']) === self::norm($label)) {
                 return $f;
+            }
+        }
+        if (in_array(self::norm($label), ['email', 'e-mail', 'email address'], true)) {
+            foreach ($app['fields'] as $f) {
+                if ($f['type'] === 'email') {
+                    return $f;
+                }
             }
         }
         return null;
@@ -199,7 +206,16 @@ final class Podio
                 // 10 digits, no +1: how Home Detroit's Podio stores numbers
                 return strlen($d) === 10 ? [['type' => 'mobile', 'value' => $d]] : null;
             case 'email':
-                return str_contains((string)$first, '@') ? [['type' => 'work', 'value' => (string)$first]] : null;
+                // every address given (list, or comma / space separated)
+                $all = [];
+                foreach ((array)$v as $x) {
+                    foreach (preg_split('/[\s,;]+/', (string)$x) ?: [] as $em) {
+                        if (str_contains($em, '@')) {
+                            $all[strtolower($em)] ??= ['type' => 'other', 'value' => $em];
+                        }
+                    }
+                }
+                return $all ? array_values($all) : null;
             case 'app':
                 if (is_int($first) || ctype_digit((string)$first)) {
                     return [(int)$first];

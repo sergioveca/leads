@@ -308,6 +308,9 @@ $thread = [
     ['direction' => 'outbound', 'body' => 'Hi Mary, would you sell 618 Gladstone?', 'created_at' => '2026-11-25 14:00:00'],
     ['direction' => 'inbound', 'body' => 'Yes I would!', 'created_at' => '2026-11-25 15:30:00'],
 ];
+$ecid = (int)Db::val("SELECT c.id FROM contacts c JOIN phones ph ON ph.contact_id = c.id WHERE c.parcel_id = 'T-ESTATE.' AND ph.number = '3135550001' LIMIT 1");
+Db::run("INSERT INTO emails (contact_id, address, confidence) VALUES (?, 'mary.jones@example.com', 90), (?, 'mj@example.net', 40), (?, 'stop@example.org', 95)", [$ecid, $ecid, $ecid]);
+Db::run("INSERT INTO opt_outs (value, kind, created_at) VALUES ('stop@example.org', 'email', UTC_TIMESTAMP())");
 $dr = PodioSeller::draft('3135550001', 'T-ESTATE.', '', $thread);
 $dd = $dr['draft'];
 check(count($dr['choices']) === 2 && $dd['parcel_id'] === 'T-ESTATE.' && $dd['name'] === 'Mary Jones' && $dd['address'] === '618 Gladstone St, Detroit, MI 48202', 'Podio draft: owner with 2 properties, picked one, name and full address: ' . json_encode([$dd['name'], $dd['address']]));
@@ -315,6 +318,11 @@ check($dd['reply'] === '"Yes I would!"' &&$dd['lead_came_in'] === date('Y-m-d H:
 check($dd['value'] === '85000' && $dd['paid_off'] === 'Yes' && $dd['beds'] === '3' && !str_contains($dd['notes'], 'leads.4-return.com') && !str_contains($dd['notes'], 'DealMachine') && str_contains($dd['notes'], 'Est. value $85,000') && $dd['county'] === 'Wayne', 'Podio draft: value, paid off, beds, county; notes without Leads link or DealMachine label');
 $ds = PodioSeller::draft('3135550001', 'T-ESTATE.', '', $thread, "\"Well it's 70,000.00 so if I'm not getting that u can stop :octagonal_sign:\"")['draft'];
 check($ds['reply'] === "\"Well it's 70,000.00 so if I'm not getting that u can stop :octagonal_sign:\"", 'Podio comment uses the reply from the Slack card when given: ' . $ds['reply']);
+check($dd['email'] === 'mary.jones@example.com, mj@example.net', 'Podio draft: traced emails of the seller, best first, opted-out left out: ' . $dd['email']);
+$emApp = ['name' => 'Contacts', 'fields' => [['field_id' => 1, 'external_id' => 'e-mail-address', 'type' => 'email', 'label' => 'E-mail Address', 'required' => false, 'multiple' => true, 'options' => [], 'apps' => []]]];
+[$ef] = \Leads\Podio::fields($emApp, PodioSeller::contactValues($dd));
+check(($ef['e-mail-address'] ?? null) === [['type' => 'other', 'value' => 'mary.jones@example.com'], ['type' => 'other', 'value' => 'mj@example.net']], 'Podio: every email lands in the Contact email field (found by type): ' . json_encode($ef));
+Db::run("DELETE FROM opt_outs WHERE value = 'stop@example.org'");
 check(PodioSeller::sellerValues($dd, 555)['Seller Contact'] === 555 && PodioSeller::sellerValues($dd, 555)['Property Paid off?'][0] === 'Yes' && PodioSeller::contactValues($dd)['Contact Type'] === 'Seller', 'Podio values for both apps');
 $multi = ['id' => 11, 'external_id' => 'list-type', 'type' => 'category', 'label' => 'List Type', 'required' => false, 'multiple' => true, 'apps' => [],
     'options' => [['id' => 31, 'text' => 'Probate'], ['id' => 32, 'text' => 'Tax Default'], ['id' => 33, 'text' => 'Code Violations']]];

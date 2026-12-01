@@ -12,7 +12,7 @@ final class PodioSeller
 {
     /** Draft field => form label, in the order the review page shows them. */
     public const FORM = [
-        'name' => 'Seller name', 'address' => 'Property address', 'lead_came_in' => 'Date lead came in',
+        'name' => 'Seller name', 'email' => 'Email(s)', 'address' => 'Property address', 'lead_came_in' => 'Date lead came in',
         'beds' => 'Bedroom count', 'baths' => 'Bathroom count', 'sqft' => 'SqFt', 'property_type' => 'Property type',
         'years_owned' => 'Years owned', 'occupancy' => 'Owner / tenant / vacant', 'paid_off' => 'Property paid off?',
         'mortgage' => 'Mortgage amount', 'value' => 'Property value (TotalView)', 'county' => 'County', 'apn' => 'APN',
@@ -102,6 +102,7 @@ final class PodioSeller
         $d['reply'] = $slackReply !== '' ? '"' . $slackReply . '"'
             : implode("\n", array_map(static fn($m) => '"' . trim((string)$m['body']) . '"', $inbound));
         $d['lead_came_in'] = $lastIn ? date('Y-m-d H:i', (int)strtotime($lastIn['created_at'] . ' UTC')) : date('Y-m-d H:i');
+        $d['email'] = $p ? implode(', ', self::emails($phone10, (string)$p['parcel_id'])) : '';
         if (!$p) {
             $d['name'] = '';
             $d['address'] = $addressHint;
@@ -166,11 +167,31 @@ final class PodioSeller
         return ['draft' => $d, 'choices' => $choices, 'pushed' => $pushed, 'messages' => $messages];
     }
 
+    /**
+     * Skip-traced emails of the person with this phone on this property (best first), then the property's other
+     * owner contacts; opted-out addresses left out.
+     *
+     * @return string[]
+     */
+    public static function emails(string $phone10, string $parcelId): array
+    {
+        return array_slice(array_values(array_unique(array_map('strtolower', array_column(Db::all(
+            "SELECT e.address
+             FROM contacts c JOIN emails e ON e.contact_id = c.id
+             LEFT JOIN phones ph ON ph.contact_id = c.id AND ph.number = ?
+             LEFT JOIN opt_outs o ON o.kind = 'email' AND o.value = LOWER(e.address)
+             WHERE c.parcel_id = ? AND o.id IS NULL AND e.address LIKE '%@%' AND (ph.id IS NOT NULL OR c.contact_type = 'owner')
+             ORDER BY (ph.id IS NOT NULL) DESC, COALESCE(e.confidence, 0) DESC, e.id
+             LIMIT 10",
+            [$phone10, $parcelId]
+        ), 'address')))), 0, 5);
+    }
+
     /** Podio label => value for the Contacts app. */
     public static function contactValues(array $d): array
     {
         return [
-            'Complete Name' => $d['name'], 'Phone Number' => $d['phone'], 'Contact Type' => 'Seller', 'Address' => $d['address'],
+            'Complete Name' => $d['name'], 'Phone Number' => $d['phone'], 'Email' => $d['email'] ?? '', 'Contact Type' => 'Seller', 'Address' => $d['address'],
         ];
     }
 
