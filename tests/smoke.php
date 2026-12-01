@@ -510,7 +510,7 @@ $wq = static function (array $in) use ($txIds): array {
     return array_column(Db::all("SELECT p.parcel_id FROM properties p WHERE $w AND p.parcel_id IN ('" . implode("','", $txIds) . "') ORDER BY p.parcel_id", $p), 'parcel_id');
 };
 check($wq([]) === [] && $wq(['ws' => 2]) === $txIds && $wq(['ws' => 2, 'm' => ['tx_tax_suit' => 'all']]) === ['TX-TAR-T0000000001']
-    && $wq(['ws' => 2, 'county' => 'TARRANT', 'm' => ['absentee' => 'all']]) === ['TX-TAR-T0000000002'], 'Texas leads only show in the Kortwin workspace; TX motivators and county filter work');
+    && $wq(['ws' => 2, 'county' => 'TARRANT', 'm' => ['absentee' => 'all', 'entity' => 'none']]) === ['TX-TAR-T0000000002'], 'Texas leads only show in the Kortwin workspace; TX motivators and county filter work');
 check(str_ends_with(\Leads\Exports::fullAddress($t1), 'Fort Worth, TX 76102') && str_ends_with(\Leads\Exports::fullAddress(['address' => '1 MAIN ST', 'municipality' => 'DETROIT', 'zip' => '48201']), ', MI 48201'), 'addresses carry the workspace state');
 $_SESSION['ws'] = 2;
 $kd = Campaigns::createDraft('Kortwin test', 'x', $admin);
