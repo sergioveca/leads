@@ -98,6 +98,8 @@ page "/campaign?id=$DID" "Export SMS CSV"
 page /campaigns "CI draft"
 EST=$(curl -sS -b "$JAR" -c "$JAR" --data-urlencode "_csrf=$TOKEN" --data-urlencode "id=$DID" --data-urlencode "dry=1" "$BASE/campaign/trace.json")
 if grep -q '"remaining"' <<<"$EST"; then echo "ok   POST /campaign/trace.json (estimate): $EST"; else echo "FAIL /campaign/trace.json: $EST"; fails=$((fails+1)); fi
+RU=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode "_csrf=$TOKEN" --data-urlencode "id=$DID" "$BASE/campaign/remove-untextable")
+if [[ "$RU" == 302*"/campaign?id=$DID" ]]; then echo "ok   POST /campaign/remove-untextable"; else echo "FAIL /campaign/remove-untextable: $RU"; fails=$((fails+1)); fi
 page "/podio/new?phone=3135550001&reply=Well%20it%27s%2070%2C000" "70,000"
 page "/podio/new?phone=3135550001&address=618%20Gladstone" "Create in Podio"
 page "/podio/new" "it needs the seller"

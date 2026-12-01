@@ -8,7 +8,11 @@
     <dt>Leads in this draft</dt><dd><b><?= number_format($counts['leads']) ?></b></dd>
     <dt>Ready to text</dt><dd><b><?= number_format($counts['ready_leads']) ?></b> lead<?= $counts['ready_leads'] === 1 ? '' : 's' ?> · <?= number_format($counts['ready_numbers']) ?> mobile number<?= $counts['ready_numbers'] === 1 ? '' : 's' ?></dd>
     <dt>Need skip trace</dt><dd><?= number_format($counts['untraced']) ?></dd>
-    <dt>No mobile found</dt><dd><?= number_format($counts['no_mobile']) ?> <span class="mute small">traced, but no textable mobile (or every one was texted before)</span></dd>
+    <dt>No mobile found</dt><dd><?= number_format($counts['no_mobile']) ?> <span class="mute small">traced, but no textable mobile (landlines only, DNC, or texted before)</span>
+      <?php if ($counts['no_mobile'] > 0): ?>
+      <form method="post" action="/campaign/remove-untextable" style="display:inline" onsubmit="return confirm('Remove the <?= (int)$counts['no_mobile'] ?> leads with no textable mobile from this draft? They go back to the pool (still good for calls or mail).')">
+        <?= csrf_field() ?><input type="hidden" name="id" value="<?= $cid ?>"><button class="secondary small">Remove non-textable (<?= number_format($counts['no_mobile']) ?>)</button></form>
+      <?php endif; ?></dd>
   </dl>
 
   <h2>1. Skip trace</h2>

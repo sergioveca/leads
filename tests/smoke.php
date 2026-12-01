@@ -392,6 +392,7 @@ check($texted(['texted' => 'never']) === $neverD - 1 && $texted(['texted' => (st
 $c0 = Campaigns::draftCounts($dId, $admin, 'https://leads.test');
 check($c0['leads'] === 1 && $c0['ready_numbers'] === 0 && $c0['ready_leads'] === 0, 'draft counts before tracing: ' . json_encode($c0));
 check(Campaigns::send($dId, $admin, 'https://leads.test')['numbers'] === 0 && Campaigns::find($dId)['status'] === 'draft', 'a draft with nothing to text stays a draft');
+check(Campaigns::removeUntextable($dId) === 0 && Campaigns::draftCounts($dId, $admin, 'https://leads.test')['leads'] === 1, '"Remove non-textable" keeps leads not traced yet');
 // "traced": a new owner mobile for the fresh lead
 $addContact($fresh, 'Pat', 'Doe', [['3135550077', 'wireless', 0], ['3135550078', 'landline', 0]]);
 Db::run('UPDATE properties SET traced_at = UTC_TIMESTAMP(), dm_matched = 1 WHERE parcel_id = ?', [$fresh]);
@@ -405,6 +406,11 @@ check(Campaigns::deleteDraft($dId) === false && Campaigns::add($dId, [], $admin)
 $d2 = Campaigns::createDraft('Throwaway', 'x', $admin);
 Campaigns::add($d2, ['T-RENT-BAD.', $fresh], $admin);
 check((int)Db::val('SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?', [$d2]) === 0, 'leads in a sent campaign are not added to another draft');
+// the fresh lead is traced and its only mobile was texted: not textable any more
+Db::run("INSERT INTO campaign_leads (campaign_id, parcel_id, added_at) VALUES (?, ?, UTC_TIMESTAMP())", [$d2, $fresh]);
+$rmU = Campaigns::removeUntextable($d2);
+check($rmU === 1 && (int)Db::val('SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?', [$d2]) === 0 && Campaigns::removeUntextable($dId) === 0,
+    '"Remove non-textable" drops traced leads without a textable mobile, never touches a sent campaign: ' . $rmU);
 Db::run("INSERT INTO campaign_leads (campaign_id, parcel_id, added_at) VALUES (?, 'T-RENT-BAD.', UTC_TIMESTAMP())", [$d2]);
 Campaigns::remove($d2, 'T-RENT-BAD.');
 check((int)Db::val('SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?', [$d2]) === 0 && Campaigns::deleteDraft($d2) && !Campaigns::find($d2), 'remove a lead from a draft; delete a draft');

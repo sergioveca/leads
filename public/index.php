@@ -428,6 +428,11 @@ switch (true) {
         View::flash('Lead removed from the draft; it is back in the pool.');
         View::redirect('/campaign?id=' . (int)($_POST['id'] ?? 0));
 
+    case $path === '/campaign/remove-untextable' && $method === 'POST':
+        $n = Campaigns::removeUntextable((int)($_POST['id'] ?? 0));
+        View::flash($n > 0 ? "Removed $n lead" . ($n === 1 ? '' : 's') . ' with no textable mobile; they are back in the pool (still good for calls or mail).' : 'No lead to remove: every traced lead here has a textable mobile.');
+        View::redirect('/campaign?id=' . (int)($_POST['id'] ?? 0));
+
     case $path === '/campaign/delete' && $method === 'POST':
         $ok = Campaigns::deleteDraft((int)($_POST['id'] ?? 0));
         View::flash($ok ? 'Draft deleted; its leads are back in the pool.' : 'Only drafts can be deleted.', $ok ? 'ok' : 'err');

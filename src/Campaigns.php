@@ -119,6 +119,30 @@ final class Campaigns
         Db::run('UPDATE campaigns SET properties = (SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?) WHERE id = ?', [$id, $id]);
     }
 
+    /**
+     * Removes the draft's leads that were skip traced (last 90 days) but have no textable mobile:
+     * no match, landlines only, DNC, opted out, already texted or in Podio. Untraced leads stay.
+     *
+     * @return int leads removed
+     */
+    public static function removeUntextable(int $id): int
+    {
+        if ((string)Db::val('SELECT status FROM campaigns WHERE id = ?', [$id]) !== 'draft') {
+            return 0;
+        }
+        $untraced = array_flip(self::untraced($id));
+        $pids = array_values(array_filter(array_map(
+            static fn($l) => ((int)$l['mobiles'] === 0 && !isset($untraced[$l['parcel_id']])) ? (string)$l['parcel_id'] : null,
+            self::draftLeads($id)
+        )));
+        foreach (array_chunk($pids, 1000) as $chunk) {
+            $in = implode(',', array_fill(0, count($chunk), '?'));
+            Db::run("DELETE FROM campaign_leads WHERE campaign_id = ? AND parcel_id IN ($in)", array_merge([$id], $chunk));
+        }
+        Db::run('UPDATE campaigns SET properties = (SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?) WHERE id = ?', [$id, $id]);
+        return count($pids);
+    }
+
     /** Deletes a draft (never a sent campaign); its leads go back to the pool. */
     public static function deleteDraft(int $id): bool
     {

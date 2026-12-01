@@ -12,7 +12,8 @@ campaigns don't mix with earlier ones.
    - Leads already in a campaign (draft or sent) are left out. Add as many lists to the same draft as you like.
 2. **Draft page** (`/campaign?id=N`):
    - Counts: *Ready to text* (leads and mobile numbers), *Need skip trace*, and *No mobile found*.
-   - Each lead shows its state and has a **Remove** link.
+   - Each lead shows its state and has a **Remove** link. **Remove non-textable** (next to "No mobile found") drops every
+     traced lead with no textable mobile (no match, landlines only, DNC, texted before) in one click; untraced leads stay.
    - **Skip trace N leads**: traces only the draft's untraced leads (never traced, or more than 90 days ago), in
      rounds of 250. It shows a credit estimate first and reports in plain words, e.g. "sent 12 of 12 leads to
      DealMachine: 3 matched, 5 textable mobiles, 6 credits".
