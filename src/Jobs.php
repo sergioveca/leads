@@ -49,8 +49,8 @@ final class Jobs
         }
         $this->step('treasurer', fn() => 'imported ' . Treasurer::import(20000) . ' rows', 10);
         $this->daily('treasurer_watch', fn() => Treasurer::watch());
-        $this->step(TarrantTaxRoll::JOB, fn() => 'imported ' . TarrantTaxRoll::import(10000) . ' rows', 20);
-        $this->step(DallasTaxRoll::JOB, fn() => 'imported ' . DallasTaxRoll::import(12000) . ' rows', 20);
+        $this->step(TarrantTaxRoll::JOB, fn() => 'imported ' . TarrantTaxRoll::import(10000, null, microtime(true) + $this->left() - 15) . ' rows', 20);
+        $this->step(DallasTaxRoll::JOB, fn() => 'imported ' . DallasTaxRoll::import(12000, null, microtime(true) + $this->left() - 15) . ' rows', 20);
         $this->pagedPass(DetroitBlight::JOB, [DetroitBlight::class, 'page'], [DetroitBlight::class, 'finishPass']);
         foreach (array_keys(DetroitSignals::sources()) as $key) {
             $this->pagedPass($key, fn(int $o) => DetroitSignals::page($key, $o), fn(string $t) => DetroitSignals::finishPass($key, $t), DetroitSignals::PAGE_SIZE);

@@ -29,8 +29,8 @@ class TarrantTaxRoll
         return LEADS_ROOT . '/data/tx/' . static::KEY . '_tax_delinquent.csv';
     }
 
-    /** Imports up to $maxRows rows of the current CSV. Returns rows imported. */
-    public static function import(int $maxRows = 10000, ?string $file = null): int
+    /** Imports up to $maxRows rows of the current CSV, stopping at $deadline (microtime) if given. Returns rows imported. */
+    public static function import(int $maxRows = 10000, ?string $file = null, float $deadline = 0): int
     {
         $file ??= static::file();
         if (!is_file($file)) {
@@ -70,7 +70,7 @@ class TarrantTaxRoll
                 $total += count($props);
                 $props = $signals = [];
                 Db::setSetting(static::KEY . '_file', $sig . ':row:' . $i);
-                if ($total >= $maxRows) {
+                if ($total >= $maxRows || ($deadline > 0 && microtime(true) >= $deadline)) {
                     fclose($fh);
                     return $total;
                 }
