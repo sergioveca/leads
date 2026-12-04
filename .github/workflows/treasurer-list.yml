@@ -7,7 +7,7 @@ name: Treasurer list
 
 on:
   schedule:
-    - cron: "17 12 * * *" # daily, ~7-8 a.m. Detroit
+    - cron: "17 */3 * * *" # every 3 hours, so a new list is caught (and announced in Slack) the same day
   workflow_dispatch:
     inputs:
       county:
@@ -96,6 +96,23 @@ jobs:
           if git diff --cached --quiet; then echo "No change to commit"; exit 0; fi
           git commit -m "Treasurer lists (automatic): $MSG"
           git push origin HEAD:main
+
+      # Posts to Slack when a new list was committed. Needs the repo secret SLACK_WEBHOOK_URL (a Slack incoming
+      # webhook for the channel to notify); without it this step does nothing.
+      - name: Notify Slack
+        if: (steps.wayne.outputs.changed == 'true' || steps.macomb.outputs.changed == 'true') && inputs.dry_run != true
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          WAYNE: ${{ steps.wayne.outputs.changed == 'true' && format('Wayne County {0} forfeiture list: {1} parcels', steps.wayne.outputs.year, steps.wayne.outputs.rows) || '' }}
+          MACOMB: ${{ steps.macomb.outputs.changed == 'true' && format('Macomb County {0} foreclosure notice: {1} parcels', steps.macomb.outputs.year, steps.macomb.outputs.rows) || '' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$SLACK_WEBHOOK_URL" ]; then echo "SLACK_WEBHOOK_URL not set; skipping"; exit 0; fi
+          jq -n --arg w "$WAYNE" --arg m "$MACOMB" --arg run "$RUN_URL" '{text: (
+              ":rotating_light: *New tax foreclosure list published*\n"
+              + ([$w, $m] | map(select(. != "") | "• " + .) | join("\n"))
+              + "\nIt is committed and loads into Leads over the next scheduled runs (about 20k parcels per run). Run: " + $run)}' \
+            | curl -sS -f -X POST -H 'Content-Type: application/json' --data @- "$SLACK_WEBHOOK_URL"
 
       - name: Fail if a county failed
         if: steps.wayne.outcome == 'failure' || steps.macomb.outcome == 'failure'
