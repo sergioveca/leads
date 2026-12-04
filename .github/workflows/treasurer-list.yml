@@ -29,6 +29,10 @@ on:
         description: "Re-parse even if the PDF is unchanged"
         type: boolean
         default: false
+      slack_test:
+        description: "Only send a test message to Slack (checks the SLACK_WEBHOOK_URL secret)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -100,14 +104,19 @@ jobs:
       # Posts to Slack when a new list was committed. Needs the repo secret SLACK_WEBHOOK_URL (a Slack incoming
       # webhook for the channel to notify); without it this step does nothing.
       - name: Notify Slack
-        if: (steps.wayne.outputs.changed == 'true' || steps.macomb.outputs.changed == 'true') && inputs.dry_run != true
+        if: inputs.slack_test || ((steps.wayne.outputs.changed == 'true' || steps.macomb.outputs.changed == 'true') && inputs.dry_run != true)
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_TEST: ${{ inputs.slack_test }}
           WAYNE: ${{ steps.wayne.outputs.changed == 'true' && format('Wayne County {0} forfeiture list, {1} parcels', steps.wayne.outputs.year, steps.wayne.outputs.rows) || '' }}
           MACOMB: ${{ steps.macomb.outputs.changed == 'true' && format('Macomb County {0} foreclosure notice, {1} parcels', steps.macomb.outputs.year, steps.macomb.outputs.rows) || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "$SLACK_WEBHOOK_URL" ]; then echo "SLACK_WEBHOOK_URL not set; skipping"; exit 0; fi
+          if [ "$SLACK_TEST" = "true" ] && [ -z "$WAYNE$MACOMB" ]; then
+            jq -n '{text: ":white_check_mark: Test from Leads: you will get a message here when the 2027 Wayne or Macomb tax foreclosure list is published."}'               | curl -sS -f -X POST -H 'Content-Type: application/json' --data @- "$SLACK_WEBHOOK_URL"
+            exit 0
+          fi
           jq -n --arg w "$WAYNE" --arg m "$MACOMB" --arg run "$RUN_URL" '{text: (
               ":rotating_light: *New tax foreclosure list published*\n"
               + ([$w, $m] | map(select(. != "") | "• " + .) | join("\n"))
