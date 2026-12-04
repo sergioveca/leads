@@ -103,8 +103,8 @@ jobs:
         if: (steps.wayne.outputs.changed == 'true' || steps.macomb.outputs.changed == 'true') && inputs.dry_run != true
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-          WAYNE: ${{ steps.wayne.outputs.changed == 'true' && format('Wayne County {0} forfeiture list: {1} parcels', steps.wayne.outputs.year, steps.wayne.outputs.rows) || '' }}
-          MACOMB: ${{ steps.macomb.outputs.changed == 'true' && format('Macomb County {0} foreclosure notice: {1} parcels', steps.macomb.outputs.year, steps.macomb.outputs.rows) || '' }}
+          WAYNE: ${{ steps.wayne.outputs.changed == 'true' && format('Wayne County {0} forfeiture list, {1} parcels', steps.wayne.outputs.year, steps.wayne.outputs.rows) || '' }}
+          MACOMB: ${{ steps.macomb.outputs.changed == 'true' && format('Macomb County {0} foreclosure notice, {1} parcels', steps.macomb.outputs.year, steps.macomb.outputs.rows) || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "$SLACK_WEBHOOK_URL" ]; then echo "SLACK_WEBHOOK_URL not set; skipping"; exit 0; fi
