@@ -47,6 +47,13 @@ final class Jobs
         if (!self::lock()) {
             return ['Another run is in progress; skipped.'];
         }
+        // SMS first, so texts keep their pace whatever the data jobs do (Sms: sending window, daily cap, kill switch)
+        $this->step('sms_send', fn() => Sms::dispatch(microtime(true) + min(100, $this->left() - 25)), 30);
+        $this->every('sms_forward_retry', 240, fn() => Sms::retryForwards(microtime(true) + 20), 25);
+        $this->every('sms_checks', 3600, fn() => Sms::checks(), 10);
+        if (Sms::setting('sms_auto') === '1') {
+            $this->step('sms_auto', fn() => Sms::autoRun(microtime(true) + min(120, $this->left() - 30)), 60);
+        }
         $this->step('treasurer', fn() => 'imported ' . Treasurer::import(20000) . ' rows', 10);
         $this->daily('treasurer_watch', fn() => Treasurer::watch());
         $this->step(TarrantTaxRoll::JOB, fn() => 'imported ' . TarrantTaxRoll::import(10000, null, microtime(true) + $this->left() - 15) . ' rows', 20);

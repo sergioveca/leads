@@ -1,0 +1,72 @@
+# SMS in Leads (Home Detroit)
+
+Leads texts Home Detroit's sellers itself through Telnyx: same messaging profile (HomeDetroit_ACQ), same 10DLC
+campaign, same number (+1 313 514 5008) and Slack channel as sms.4-return.com. Goal: at least 15 leads a weekday
+for Tom (9–5 Detroit time), who calls and qualifies every reply right away (no AI qualification yet).
+
+Code: `src/Sms.php` (queue, sequence, webhooks, auto mode, alerts), `src/Telnyx.php` (send, signatures),
+migration `011_sms.sql`, page `/sms` (admin), tests `tests/sms.php`.
+
+## Setup (.env)
+
+| Key | What |
+|---|---|
+| `TELNYX_API_KEY` | Telnyx API key (portal › Account Settings › Keys & Credentials › API Keys) |
+| `TELNYX_PUBLIC_KEY` | Webhook signing key (portal › Account Settings › Public Key) |
+| `TELNYX_MESSAGING_PROFILE_ID` | HomeDetroit_ACQ profile id |
+| `TELNYX_FROM_NUMBER` | Sending number, E.164 (comma-separated list later; the first one is used today) |
+| `TELNYX_FORWARD_URL` | `https://sms.4-return.com/webhooks/telnyx`: every event is forwarded there unchanged |
+| `SLACK_ALERT_WEBHOOK_URL` | Optional Slack incoming webhook for alerts |
+
+**Cutover:** in the Telnyx portal, Messaging › HomeDetroit_ACQ › Inbound webhook URL =
+`https://leads.4-return.com/telnyx/webhook`. Leads stores each event, applies it if the ed25519 signature checks out,
+answers 200 and forwards it to the SMS app (failed forwards are retried by the cron for 24 h, 10 tries). The SMS app
+keeps posting the Slack cards and its own campaigns keep working. Later, when Leads posts the Slack cards itself, clear
+`TELNYX_FORWARD_URL`.
+
+## How a number is texted
+
+1. A Home Detroit draft campaign › **Text with Leads** (or auto mode, below) records its numbers like a CSV export
+   and opens one thread per number (`sms_threads`, phone = 10 digits).
+2. The cron (`Jobs::run`, first step `sms_send`, every 10 min) sends what is due inside the sending window
+   (default Mon–Fri 9:00–16:00 Detroit time), follow-ups first, paced so the day's queue spreads over the window
+   (`ceil(due / runs left)`, max per run), ~3 texts a second, and never more than the daily cap.
+3. Sequence (editable on `/sms`): day 0, then follow-ups 3, 7 and 14 days after the first text (moved to the next
+   sending slot when they land outside the window):
+   - "Hey it's Ron with Home Detroit, would you consider an offer on {address} if price and terms made sense?"
+   - "Hi, Ron with Home Detroit again. regarding {address}, would you even consider selling it?"
+   - "{first_name}, checking back on {address}, are you open to receiving an offer on it?"
+   - "Last note from Ron at Home Detroit about {address}. If you ever would consider an offer, just reply here."
+
+   `{address}` is the street only ("7296 Fenton St"); a missing first name becomes "Hi".
+4. Follow-ups stop on: any reply, STOP (also added to `opt_outs`), a send error or failed delivery, the number in
+   Podio (`PodioSeller::create` stops it), DNC, the lead dead/closed or delivered to a client, or "Stop follow-ups" on
+   the thread page. Telnyx answers STOP/HELP itself (profile keywords).
+
+Replies show on `/sms` (Replies / Unread) and on the lead's timeline; the thread page links to **New Podio Seller**,
+which now reads the thread from Leads first (the SMS app bridge is the fallback for older texts). A typed reply on the
+thread page is sent right away (9 a.m.–9 p.m. only).
+
+## Auto mode
+
+On each sending day after `sms_plan_hour` (7 a.m.), `sms_auto` builds the day's draft "Auto · Tue Dec 8":
+
+- **Volume:** new contacts = target leads ÷ measured rate, where rate = (Podio leads + 1) ÷ (first texts + 17) over
+  21 days (prior: Nov 25, 2026 campaign, 1 lead per 17 numbers), between min/max, and the ramp-up for the first weeks
+  (100, then 180, then max 255 by default; a "week" = 5 sending days). First texts still queued count toward the day.
+- **Pick:** Home Detroit pool, status New, individual owner, at least `sms_min_stack` motivators, never in a campaign,
+  no mobile already texted/in Podio; Detroit parcels need owner data. Best scores first, `sms_explore_pct` (20%) at
+  random among the rest so the rate per motivator can be learned.
+- **Trace:** DealMachine skip trace (up to 250 per call, across cron runs); leads without a textable mobile are
+  dropped; if credits run short, untraced leads are dropped and Slack is told.
+- **Send:** with "waits for approval" ticked (week 1), Slack gets "batch ready" and `/sms` shows **Approve and send**;
+  untouched batches are dropped the next day (leads back to the pool). Unticked = queued at once.
+
+## Safety
+
+- Master switch "Sending ON" (off by default). Window clamped to 9 a.m.–9 p.m.; daily cap ≤ 2,000 (T-Mobile's
+  daily limit for the whole Vecanet brand, all clients).
+- Hourly checks (Slack + `/sms`, once a day each): delivery under 85 % over 2 days (under 50 % with 50+ texts turns
+  sending **off**), opt-outs over 3 % of the day's first texts, no replies by noon after 50+ texts, forwards failing,
+  auto pool under 5 days.
+- Unsigned or badly signed webhooks are stored and forwarded but never applied.

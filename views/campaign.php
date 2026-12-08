@@ -7,6 +7,12 @@
   <dl class="kv">
     <dt>Properties</dt><dd><?= number_format((int)$campaign['properties']) ?></dd>
     <dt>Numbers texted</dt><dd><?= number_format((int)$campaign['numbers']) ?></dd>
+    <?php if (($campaign['sms_mode'] ?? 'csv') === 'leads'): $pg = \Leads\Campaigns::smsProgress($cid); ?>
+    <dt>Texted from Leads</dt><dd><?= number_format($pg['texted'] ?? 0) ?> first texts · follow-ups <?= (int)($pg['fu1'] ?? 0) ?> / <?= (int)($pg['fu2'] ?? 0) ?> / <?= (int)($pg['fu3'] ?? 0) ?>
+      · <?= number_format($pg['active'] ?? 0) ?> in sequence</dd>
+    <dt>Outcomes</dt><dd><a href="/sms?f=replies"><?= number_format($pg['replied'] ?? 0) ?> replied</a> · <?= number_format($pg['podio'] ?? 0) ?> in Podio
+      · <?= number_format($pg['stopped'] ?? 0) ?> stopped (opt-out, DNC…) · <?= number_format($pg['failed'] ?? 0) ?> failed</dd>
+    <?php endif; ?>
   </dl>
   <p class="actions">
     <a class="btn" id="dl" href="/campaign.csv?id=<?= $cid ?>">Download CSV</a>

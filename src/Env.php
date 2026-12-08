@@ -37,6 +37,12 @@ final class Env
         return $v === false ? $default : $v;
     }
 
+    /** Overrides a value for this process (tests). */
+    public static function set(string $key, string $value): void
+    {
+        self::$vars[$key] = $value;
+    }
+
     public static function int(string $key, int $default): int
     {
         $v = self::get($key);

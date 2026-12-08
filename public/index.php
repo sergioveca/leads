@@ -86,6 +86,44 @@ if ($path === '/cron') {
     exit;
 }
 
+// Telnyx webhooks (Home Detroit messaging profile): stored, applied when the ed25519 signature checks out, and
+// forwarded unchanged to the current SMS app (TELNYX_FORWARD_URL), which still posts the Slack cards.
+if ($path === '/telnyx/webhook') {
+    if ($method !== 'POST') {
+        http_response_code(405);
+        exit;
+    }
+    $raw = (string)file_get_contents('php://input');
+    if ($raw === '' || strlen($raw) > 512 * 1024) {
+        http_response_code(400);
+        exit;
+    }
+    try {
+        $hookId = \Leads\Sms::receive($raw, (string)($_SERVER['HTTP_TELNYX_SIGNATURE_ED25519'] ?? ''), (string)($_SERVER['HTTP_TELNYX_TIMESTAMP'] ?? ''));
+    } catch (\Throwable $e) {
+        // never lose an event for the SMS app: forward straight away if it could not be stored
+        \Leads\Log::error('telnyx webhook store: ' . $e->getMessage());
+        $fw = trim((string)Env::get('TELNYX_FORWARD_URL', ''));
+        if ($fw !== '') {
+            try {
+                \Leads\Http::request('POST', $fw, ['Content-Type: application/json', 'telnyx-signature-ed25519: ' . ($_SERVER['HTTP_TELNYX_SIGNATURE_ED25519'] ?? ''),
+                    'telnyx-timestamp: ' . ($_SERVER['HTTP_TELNYX_TIMESTAMP'] ?? '')], $raw, 8);
+            } catch (\Throwable) {
+            }
+        }
+        http_response_code(200);
+        exit;
+    }
+    http_response_code(200);
+    header('Content-Type: application/json');
+    echo '{"ok":true}';
+    if (function_exists('fastcgi_finish_request')) {
+        fastcgi_finish_request();
+    }
+    \Leads\Sms::forward($hookId);
+    exit;
+}
+
 // ---------------------------------------------------------------- web app
 Auth::start();
 
@@ -467,6 +505,108 @@ switch (true) {
         Auth::audit('campaign_sent', "campaign $cid: {$r['numbers']} numbers, {$r['properties']} leads");
         View::flash("Campaign ready: {$r['numbers']} numbers. The CSV is downloading; upload it to sms.4-return.com.");
         View::redirect('/campaign?id=' . $cid . '&download=1');
+
+    case $path === '/campaign/sms-send' && $method === 'POST':
+        Auth::require(true);
+        $cid = (int)($_POST['id'] ?? 0);
+        $campaign = Campaigns::find($cid);
+        if (!$campaign || $campaign['status'] !== 'draft' || (int)$campaign['workspace_id'] !== Workspace::DETROIT) {
+            View::redirect('/campaign?id=' . $cid);
+        }
+        $r = \Leads\Sms::startCampaign($cid, $user, $baseUrl);
+        if ($r['numbers'] === 0) {
+            View::flash('Nothing to text yet: no lead in this draft has a new textable mobile. Skip trace them first.', 'err');
+            View::redirect('/campaign?id=' . $cid);
+        }
+        Auth::audit('campaign_sms_start', "campaign $cid: {$r['queued']} numbers queued, {$r['properties']} leads");
+        View::flash("Queued {$r['queued']} numbers. First texts go out during the sending window"
+            . (\Leads\Sms::setting('sms_enabled') === '1' ? '.' : ' once sending is turned on (SMS page).'));
+        View::redirect('/campaign?id=' . $cid);
+
+    // ---------------------------------------------------------------- SMS (Home Detroit, Telnyx)
+    case $path === '/sms':
+        Auth::require(true);
+        $filter = in_array($_GET['f'] ?? '', ['replies', 'unread', 'active', 'stopped', 'all'], true) ? (string)$_GET['f'] : 'replies';
+        View::render('sms', [
+            'filter' => $filter, 'threads' => \Leads\Sms::threads($filter), 'stats' => \Leads\Sms::stats(), 'settings' => \Leads\Sms::settings(),
+            'volume' => \Leads\Sms::volume(), 'pool' => \Leads\Sms::poolSize(), 'draft' => \Leads\Sms::autoDraft(), 'alerts' => \Leads\Sms::alerts(),
+            'configured' => \Leads\Telnyx::configured(), 'inWindow' => \Leads\Sms::inWindow(),
+            'job' => Db::one("SELECT * FROM job_state WHERE job = 'sms_send'"), 'autoJob' => Db::one("SELECT * FROM job_state WHERE job = 'sms_auto'"),
+        ], 'SMS');
+        break;
+
+    case $path === '/sms/settings' && $method === 'POST':
+        Auth::require(true);
+        $was = \Leads\Sms::setting('sms_enabled');
+        \Leads\Sms::saveSettings($_POST);
+        Auth::audit('sms_settings', 'sending ' . (\Leads\Sms::setting('sms_enabled') === '1' ? 'on' : 'off') . ', auto ' . (\Leads\Sms::setting('sms_auto') === '1' ? 'on' : 'off'));
+        View::flash('SMS settings saved.' . ($was !== \Leads\Sms::setting('sms_enabled') ? ' Sending is now ' . (\Leads\Sms::setting('sms_enabled') === '1' ? 'ON.' : 'OFF.') : ''));
+        View::redirect('/sms');
+
+    case $path === '/sms/approve' && $method === 'POST':
+        Auth::require(true);
+        $cid = (int)($_POST['id'] ?? 0);
+        $c = Campaigns::find($cid);
+        if (!$c || $c['status'] !== 'draft' || (int)$c['auto'] !== 1) {
+            View::flash('That batch is no longer waiting.', 'err');
+            View::redirect('/sms');
+        }
+        $r = \Leads\Sms::startCampaign($cid, $user, $baseUrl);
+        Auth::audit('sms_auto_approved', "campaign $cid: {$r['queued']} queued");
+        View::flash("Approved: {$r['queued']} numbers queued for today.");
+        View::redirect('/sms');
+
+    case $path === '/sms/thread':
+        Auth::require(true);
+        $phone = \Leads\Telnyx::phone10((string)($_GET['phone'] ?? ''));
+        $thread = Db::one('SELECT * FROM sms_threads WHERE phone = ?', [$phone]);
+        Db::run('UPDATE sms_threads SET unread = 0 WHERE phone = ?', [$phone]);
+        $props = \Leads\PodioSeller::properties($phone);
+        $optedOut = (bool)Db::val("SELECT 1 FROM opt_outs WHERE value = ? AND kind = 'phone'", [$phone]);
+        $pushed = Db::one('SELECT * FROM podio_pushes WHERE phone = ? ORDER BY id DESC LIMIT 1', [$phone]);
+        View::render('sms_thread', ['phone' => $phone, 'thread' => $thread, 'messages' => \Leads\Sms::messages($phone), 'props' => $props,
+            'optedOut' => $optedOut, 'pushed' => $pushed], 'Texts with ' . phone_fmt($phone));
+        break;
+
+    case $path === '/sms/reply' && $method === 'POST':
+        Auth::require(true);
+        $phone = \Leads\Telnyx::phone10((string)($_POST['phone'] ?? ''));
+        try {
+            \Leads\Sms::reply($phone, (string)($_POST['text'] ?? ''), $user);
+            View::flash('Text sent.');
+        } catch (\Throwable $e) {
+            View::flash('Not sent: ' . $e->getMessage(), 'err');
+        }
+        View::redirect('/sms/thread?phone=' . $phone);
+
+    case $path === '/sms/stop' && $method === 'POST':
+        Auth::require(true);
+        $phone = \Leads\Telnyx::phone10((string)($_POST['phone'] ?? ''));
+        \Leads\Sms::stop($phone, 'manual');
+        if (!empty($_POST['optout'])) {
+            \Leads\Sms::optOut($phone, 'Opted out by ' . $user['email']);
+        }
+        Auth::audit('sms_stop', $phone . (!empty($_POST['optout']) ? ' + opt-out' : ''));
+        View::flash('Follow-ups stopped' . (!empty($_POST['optout']) ? ' and the number is on the opt-out list.' : '.'));
+        View::redirect('/sms/thread?phone=' . $phone);
+
+    case $path === '/sms/test' && $method === 'POST':
+        Auth::require(true);
+        $phone = \Leads\Telnyx::phone10((string)($_POST['phone'] ?? ''));
+        try {
+            if (strlen($phone) !== 10) {
+                throw new \InvalidArgumentException('Enter a 10-digit number.');
+            }
+            $text = \Leads\Sms::render(0, ['first_name' => 'Test', 'address' => '123 Test St, Detroit, MI 48201']);
+            $res = \Leads\Telnyx::send($phone, $text);
+            Db::run("INSERT INTO sms_messages (phone, direction, body, status, telnyx_id, from_number, user_id, created_at) VALUES (?, 'outbound', ?, 'sent', ?, ?, ?, UTC_TIMESTAMP())",
+                [$phone, $text, $res['id'], \Leads\Telnyx::from(), $user['id']]);
+            Auth::audit('sms_test', $phone);
+            View::flash('Test text sent to ' . phone_fmt($phone) . '. Its delivery status shows on the thread once Telnyx reports it.');
+        } catch (\Throwable $e) {
+            View::flash('Test failed: ' . $e->getMessage(), 'err');
+        }
+        View::redirect('/sms/thread?phone=' . $phone);
 
     case $path === '/campaigns/new':
         $f = LeadQuery::filters($_GET);

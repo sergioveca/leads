@@ -275,13 +275,25 @@ final class PodioSeller
             Pipeline::update((string)$d['parcel_id'], $status === 'new' ? 'contacted' : null, 'Sent to Home Detroit Podio: ' . $s['link'], $user);
         }
         Auth::audit('podio_push', $d['parcel_id'] . ' ' . $phone . ' ' . $s['link']);
+        Sms::stop($phone, 'podio'); // no more automatic follow-ups for this seller
         self::notifySms($phone, $s['link'], (string)$d['name']);
         return ['url' => $s['link'], 'contact_url' => $contactUrl, 'warnings' => $warn, 'reused_contact' => $reused];
     }
 
-    /** The SMS thread from sms.4-return.com's read-only bridge ([] when not configured or unreachable). */
+    /**
+     * The SMS thread: texts Leads sent and received itself (Telnyx webhook) first, else sms.4-return.com's
+     * read-only bridge ([] when not configured or unreachable).
+     */
     public static function messages(string $phone10): array
     {
+        try {
+            $local = Sms::messages($phone10);
+        } catch (\Throwable) {
+            $local = [];
+        }
+        if ($local) {
+            return $local;
+        }
         $token = (string)Env::get('SMS_HISTORY_BRIDGE_TOKEN', '');
         if ($token === '') {
             return [];

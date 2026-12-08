@@ -191,18 +191,35 @@ final class Campaigns
      * Sends a draft: its new textable mobiles become the campaign's numbers and it is marked sent.
      * Nothing changes when there is no number to text.
      *
-     * @return array{numbers:int, properties:int}
+     * $mode: 'csv' (exported for the SMS app) or 'leads' (texted by Leads itself, see Sms::startCampaign).
+     *
+     * @return array{numbers:int, properties:int, rows:array}
      */
-    public static function send(int $id, array $user, string $baseUrl): array
+    public static function send(int $id, array $user, string $baseUrl, string $mode = 'csv'): array
     {
         [$rows] = Exports::smsRows(self::draftFilters($id), $user, $baseUrl, 20000, true);
         if (!$rows) {
-            return ['numbers' => 0, 'properties' => 0];
+            return ['numbers' => 0, 'properties' => 0, 'rows' => []];
         }
         self::recordNumbers($id, self::pairs($rows));
         $properties = (int)Db::val('SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?', [$id]);
-        Db::run("UPDATE campaigns SET status = 'sent', sent_at = UTC_TIMESTAMP(), numbers = ?, properties = ? WHERE id = ?", [count($rows), $properties, $id]);
-        return ['numbers' => count($rows), 'properties' => $properties];
+        Db::run("UPDATE campaigns SET status = 'sent', sms_mode = ?, sent_at = UTC_TIMESTAMP(), numbers = ?, properties = ? WHERE id = ?",
+            [$mode === 'leads' ? 'leads' : 'csv', count($rows), $properties, $id]);
+        return ['numbers' => count($rows), 'properties' => $properties, 'rows' => $rows];
+    }
+
+    /** Where a Leads-texted campaign stands: threads by state and sequence step, replies, Podio. */
+    public static function smsProgress(int $id): array
+    {
+        $r = Db::one(
+            "SELECT COUNT(*) AS numbers, SUM(state = 'active') AS active, SUM(state = 'replied') AS replied, SUM(state = 'stopped') AS stopped,
+                    SUM(state = 'failed') AS failed, SUM(state = 'done') AS done, SUM(step >= 1) AS texted,
+                    SUM(step >= 2) AS fu1, SUM(step >= 3) AS fu2, SUM(step >= 4) AS fu3,
+                    SUM(EXISTS (SELECT 1 FROM podio_pushes pp WHERE pp.phone = t.phone)) AS podio
+             FROM sms_threads t WHERE t.campaign_id = ?",
+            [$id]
+        ) ?? [];
+        return array_map('intval', $r);
     }
 
     /** A draft's leads with where each stands (for its page). */

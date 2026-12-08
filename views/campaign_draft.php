@@ -24,7 +24,17 @@
   <p class="mute">Every lead here has been skip traced.</p>
   <?php endif; ?>
 
+  <?php if ((int)($campaign['workspace_id'] ?? 1) === \Leads\Workspace::DETROIT): $smsOn = \Leads\Sms::setting('sms_enabled') === '1'; ?>
+  <h2>2. Text it from Leads</h2>
+  <form method="post" action="/campaign/sms-send" class="filters" onsubmit="return confirm('Text these <?= (int)$counts['ready_numbers'] ?> numbers from Leads (Telnyx, Home Detroit number)? First texts go out paced over the sending window, then up to 3 follow-ups each.')">
+    <?= csrf_field() ?><input type="hidden" name="id" value="<?= $cid ?>">
+    <button <?= $counts['ready_numbers'] === 0 ? 'disabled title="No textable mobile yet: skip trace first"' : '' ?>>Text with Leads (<?= number_format($counts['ready_numbers']) ?> numbers)</button>
+    <span class="mute small">Day 0 text + follow-ups on the schedule of the <a href="/sms">SMS page</a><?= $smsOn ? '' : ' · <b>sending is OFF there: the texts wait until you turn it on</b>' ?>.</span>
+  </form>
+  <h2>or export the SMS CSV</h2>
+  <?php else: ?>
   <h2>2. Export the SMS CSV</h2>
+  <?php endif; ?>
   <form method="post" action="/campaign/send" class="filters" onsubmit="return confirm('Mark this campaign as sent and download its CSV? Its numbers will be left out of future campaigns.')">
     <?= csrf_field() ?><input type="hidden" name="id" value="<?= $cid ?>">
     <button <?= $counts['ready_numbers'] === 0 ? 'disabled title="No textable mobile yet: skip trace first"' : '' ?>>Export SMS CSV (<?= number_format($counts['ready_numbers']) ?> numbers)</button>

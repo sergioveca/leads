@@ -59,6 +59,9 @@ jobs:
           CRON_TOKEN=ci_cron_0123456789abcdef0123456789
           EOF
 
+      - name: SMS (Telnyx faked)
+        run: php tests/sms.php
+
       - name: Smoke test (migrations, import, scoring, pipeline)
         run: php tests/smoke.php
 

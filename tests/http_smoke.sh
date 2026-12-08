@@ -124,5 +124,13 @@ page /lists "Tired landlords"
 curl -sS -b "$JAR" -o "$JAR.csv" "$BASE/export.csv?view=delivered&status=any"; HDR=$(head -1 "$JAR.csv")
 if grep -q 'status,exclusive_client,delivered_at,delivery_channel' <<<"$HDR"; then echo "ok   export.csv columns"; else echo "FAIL export.csv header: $HDR"; fails=$((fails+1)); fi
 
+# SMS page, a thread, and the Telnyx webhook (unsigned: stored and acknowledged, not applied)
+page /sms "Conversations"
+page "/sms?f=all" "Save SMS settings"
+page "/sms/thread?phone=3135550001" "Conversation"
+HOOK=$(curl -sS -w ' %{http_code}' -H 'Content-Type: application/json' --data '{"data":{"event_type":"message.received","id":"ci-1","payload":{"text":"hi","from":{"phone_number":"+13135550001"}}}}' "$BASE/telnyx/webhook")
+if [ "$HOOK" = '{"ok":true} 200' ]; then echo "ok   POST /telnyx/webhook"; else echo "FAIL /telnyx/webhook: $HOOK"; fails=$((fails+1)); fi
+page /sms "bad signature"
+
 rm -f "$JAR" "$JAR.csv"
 [ $fails -eq 0 ] && echo "All HTTP checks passed" || { echo "$fails HTTP check(s) FAILED"; exit 1; }

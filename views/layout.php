@@ -17,6 +17,7 @@
     <a href="/leads" class="<?= str_starts_with((string)$here, '/lead') ? 'on' : '' ?>">Leads</a>
     <a href="/lists" class="<?= str_starts_with((string)$here, '/lists') ? 'on' : '' ?>">Lists</a>
     <a href="/campaigns" class="<?= str_starts_with((string)$here, '/campaign') ? 'on' : '' ?>">Campaigns</a>
+    <?php if ($u['role'] === 'admin'): $smsUnread = (static function () { try { return (int)\Leads\Db::val('SELECT COUNT(*) FROM sms_threads WHERE unread = 1'); } catch (\Throwable) { return 0; } })(); ?><a href="/sms" class="<?= str_starts_with((string)$here, '/sms') ? 'on' : '' ?>">SMS<?= $smsUnread ? ' <span class="chip okc">' . $smsUnread . '</span>' : '' ?></a><?php endif; ?>
     <?php if ($u['role'] === 'admin'): ?><a href="/admin" class="<?= str_starts_with((string)$here, '/admin') ? 'on' : '' ?>">Admin</a><?php endif; ?>
   </nav>
   <?php $wsAll = \Leads\Workspace::all(); if (count($wsAll) > 1): $wsNow = \Leads\Workspace::current(); ?>

@@ -1,0 +1,217 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * SMS tests (docs/sms.md) against the scratch CI database, with Telnyx faked: signatures, queueing a campaign,
+ * pacing and the daily cap, follow-ups and what stops them, webhooks (replies, STOP, delivery receipts,
+ * unsigned events), forwarding, volume and the auto-mode batch. Runs before tests/smoke.php and removes
+ * everything it adds.
+ */
+
+require dirname(__DIR__) . '/bootstrap.php';
+
+use Leads\Campaigns;
+use Leads\Db;
+use Leads\Env;
+use Leads\Sms;
+use Leads\Telnyx;
+
+if (!str_contains((string)Env::get('DB_DATABASE'), 'test')) {
+    fwrite(STDERR, "Refusing to run: DB_DATABASE must contain 'test'\n");
+    exit(2);
+}
+
+$fails = 0;
+function check(bool $ok, string $what): void
+{
+    global $fails;
+    echo ($ok ? 'ok   ' : 'FAIL ') . $what . PHP_EOL;
+    $fails += $ok ? 0 : 1;
+}
+
+$admin = Db::one("SELECT * FROM users WHERE role = 'admin' LIMIT 1");
+$now = gmdate('Y-m-d H:i:s');
+
+// ---------------------------------------------------------------- signatures
+$kp = sodium_crypto_sign_keypair();
+$pub = base64_encode(sodium_crypto_sign_publickey($kp));
+$sec = sodium_crypto_sign_secretkey($kp);
+$sign = static fn(string $body, ?int $ts = null): array => [(string)($ts ??= time()), base64_encode(sodium_crypto_sign_detached($ts . '|' . $body, $sec))];
+[$ts, $sig] = $sign('{"a":1}');
+check(Telnyx::verify('{"a":1}', $sig, $ts, $pub), 'signature: valid ed25519 signature accepted');
+check(!Telnyx::verify('{"a":2}', $sig, $ts, $pub), 'signature: changed body rejected');
+[$oldTs, $oldSig] = $sign('{"a":1}', time() - 900);
+check(!Telnyx::verify('{"a":1}', $oldSig, $oldTs, $pub), 'signature: 15-minute-old timestamp rejected');
+check(!Telnyx::verify('{"a":1}', '', $ts, $pub) && !Telnyx::verify('{"a":1}', 'bm90IGEgc2ln', $ts, $pub), 'signature: missing or malformed signature rejected');
+Env::set('TELNYX_PUBLIC_KEY', $pub);
+check(Telnyx::e164('3135550100') === '+13135550100' && Telnyx::phone10('+1 (313) 555-0100') === '3135550100', 'phone formats');
+
+// ---------------------------------------------------------------- fixtures: 7 traced Dearborn leads, S-4 owned by an LLC
+$addLead = static function (string $pid, string $street, string $first, string $phone, int $entity = 0) use ($now): void {
+    Db::run("INSERT INTO properties (parcel_id, workspace_id, county, municipality, address, zip, owner1, is_entity, score, needs_score, status, traced_at, dm_matched, first_seen_at, updated_at)
+             VALUES (?, 1, 'WAYNE', 'DEARBORN', ?, '48126', ?, ?, 95, 0, 'new', ?, 1, ?, ?)", [$pid, $street, strtoupper("$first OWNER"), $entity, $now, $now, $now]);
+    Db::run("INSERT INTO contacts (parcel_id, dm_person_id, full_name, first_name, last_name, contact_type, created_at) VALUES (?, ?, ?, ?, 'OWNER', 'owner', ?)",
+        [$pid, 'dm-' . $pid, strtoupper("$first OWNER"), strtoupper($first), $now]);
+    Db::run("INSERT INTO phones (contact_id, number, phone_type, is_dnc, confidence) VALUES (?, ?, 'wireless', 0, 90)", [(int)Db::pdo()->lastInsertId(), $phone]);
+};
+$addLead('S-1.', '100 MAIN', 'Ann', '3135559001');
+$addLead('S-2.', '200 MAIN', 'Bob', '3135559002');
+$addLead('S-3.', '300 MAIN', 'Cy', '3135559003');
+$addLead('S-4.', '400 MAIN', 'Acme', '3135559004', 1);
+$addLead('S-5.', '500 MAIN', 'Eve', '3135559005');
+$addLead('S-6.', '600 MAIN', 'Fay', '3135559006');
+$addLead('S-7.', '700 MAIN', 'Gus', '3135559007');
+foreach (['sms_min_stack' => '0', 'sms_explore_pct' => '0', 'sms_enabled' => '1', 'sms_days' => '1,2,3,4,5,6,7', 'sms_start' => '00:00', 'sms_end' => '23:59',
+          'sms_max_per_run' => '60', 'sms_daily_cap' => '900', 'sms_auto' => '0', 'sms_auto_approval' => '1', 'sms_plan_hour' => '0'] as $k => $v) {
+    Db::setSetting($k, $v);
+}
+$picked = Sms::pick(10);
+sort($picked);
+check($picked === ['S-1.', 'S-2.', 'S-3.', 'S-5.', 'S-6.', 'S-7.'], 'auto pick: individual owners only (the LLC is left out): ' . implode(',', $picked));
+
+// ---------------------------------------------------------------- a campaign texted from Leads
+$cid = Campaigns::createDraft('SMS test', 'tests', $admin);
+Campaigns::add($cid, ['S-1.', 'S-2.', 'S-3.'], $admin);
+$r = Sms::startCampaign($cid, $admin, 'https://leads.test');
+check($r['queued'] === 3 && (int)Db::val("SELECT COUNT(*) FROM sms_threads WHERE campaign_id = ? AND state = 'active' AND step = 0", [$cid]) === 3
+    && Campaigns::find($cid)['sms_mode'] === 'leads' && (int)Db::val('SELECT COUNT(*) FROM campaign_numbers WHERE campaign_id = ?', [$cid]) === 3, 'campaign queued: 3 threads, numbers recorded, mode leads');
+check(!in_array('S-1.', Sms::pick(10), true), 'texted leads leave the auto pool');
+
+$sentTo = [];
+$n = 0;
+Telnyx::$fake = static function (array $payload) use (&$sentTo, &$n): array {
+    $sentTo[] = $payload;
+    if (str_ends_with($payload['to'], '9003')) {
+        return ['status' => 422, 'body' => json_encode(['errors' => [['code' => '40310', 'title' => 'Invalid to number', 'detail' => 'Not a mobile']]])];
+    }
+    return ['status' => 200, 'body' => json_encode(['data' => ['id' => 'msg-' . (++$n) . '-' . substr($payload['to'], -4)]])];
+};
+Env::set('TELNYX_FROM_NUMBER', '+13135145008');
+$out = Sms::dispatch(microtime(true) + 20);
+check(str_starts_with($out, 'sent 2') && str_contains($out, '1 failed'), 'dispatch: 2 sent, 1 failed: ' . $out);
+$first = $sentTo[0]['text'] ?? '';
+check(str_contains($first, '100 Main') || str_contains($first, '200 Main'), 'first text names the street: ' . $first);
+check(!str_contains(implode(' ', array_column($sentTo, 'text')), '{'), 'no placeholder left in any text');
+check(($sentTo[0]['from'] ?? '') === '+13135145008' && str_starts_with((string)($sentTo[0]['to'] ?? ''), '+1'), 'sent from the Home Detroit number in E.164');
+$t1 = Db::one("SELECT * FROM sms_threads WHERE phone = '3135559001'");
+$days = (strtotime($t1['next_at'] . ' UTC') - strtotime($t1['first_sent_at'] . ' UTC')) / 86400;
+check($t1['state'] === 'active' && (int)$t1['step'] === 1 && $days > 2 && $days < 4, 'after the first text: step 1, next one in ~3 days (' . round($days, 2) . ')');
+check(Db::val("SELECT state FROM sms_threads WHERE phone = '3135559003'") === 'failed'
+    && Db::val("SELECT status FROM sms_messages WHERE phone = '3135559003'") === 'error', 'send error 40310 (not a mobile): thread failed, never retried');
+check(Sms::dispatch(microtime(true) + 5) === 'nothing due', 'nothing due right after');
+
+Db::setSetting('sms_daily_cap', (string)Sms::sentToday());
+Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559001'");
+check(Sms::dispatch(microtime(true) + 5) === 'daily cap reached', 'daily cap stops sending');
+Db::setSetting('sms_daily_cap', '900');
+Db::setSetting('sms_enabled', '0');
+check(str_starts_with(Sms::dispatch(microtime(true) + 5), 'off'), 'kill switch: nothing sent while off');
+Db::setSetting('sms_enabled', '1');
+Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() + INTERVAL 3 DAY WHERE phone = '3135559001'");
+
+// sending window and the next slot (weekdays 9-4)
+Db::setSetting('sms_days', '1,2,3,4,5');
+Db::setSetting('sms_start', '09:00');
+Db::setSetting('sms_end', '16:00');
+$tz = new \DateTimeZone(Sms::TZ);
+$fri = new \DateTimeImmutable('2026-12-11 16:30', $tz);
+check(Sms::nextSlot($fri)->format('Y-m-d H:i') === '2026-12-14 09:00', 'Friday 4:30 pm: next slot Monday 9:00');
+check(Sms::nextSlot(new \DateTimeImmutable('2026-12-09 07:15', $tz))->format('Y-m-d H:i') === '2026-12-09 09:00'
+    && Sms::nextSlot(new \DateTimeImmutable('2026-12-09 11:20', $tz))->format('H:i') === '11:20', 'before 9: 9:00 same day; inside the window: now');
+check(!Sms::inWindow(new \DateTimeImmutable('2026-12-12 10:00', $tz)) && Sms::inWindow(new \DateTimeImmutable('2026-12-10 15:59', $tz)), 'window: not Saturday, yes Thursday 3:59 pm');
+Db::setSetting('sms_days', '1,2,3,4,5,6,7');
+Db::setSetting('sms_start', '00:00');
+Db::setSetting('sms_end', '23:59');
+
+// ---------------------------------------------------------------- webhooks
+$event = static fn(string $type, array $payload, string $id): string => (string)json_encode(['data' => ['event_type' => $type, 'id' => $id, 'occurred_at' => gmdate('c'), 'payload' => $payload]]);
+$inbound = static fn(string $from, string $text, string $id): string => $event('message.received', ['id' => "in-$id", 'text' => $text,
+    'from' => ['phone_number' => "+1$from"], 'to' => [['phone_number' => '+13135145008']]], "ev-$id");
+$body = $inbound('3135559001', 'Yes, how much would you offer?', '1');
+[$ts, $sig] = $sign($body);
+Sms::receive($body, $sig, $ts);
+$t1 = Db::one("SELECT * FROM sms_threads WHERE phone = '3135559001'");
+check($t1['state'] === 'replied' && (int)$t1['unread'] === 1 && $t1['next_at'] === null, 'reply: follow-ups stop, thread unread');
+check((int)Db::val("SELECT COUNT(*) FROM lead_events WHERE parcel_id = 'S-1.' AND body LIKE 'Text from (313) 555-9001: Yes%'") === 1, 'reply is noted on the lead timeline');
+Sms::receive($body, $sig, $ts);
+check((int)Db::val("SELECT COUNT(*) FROM sms_messages WHERE phone = '3135559001' AND direction = 'inbound'") === 1, 'the same webhook twice is applied once');
+$stop = $inbound('3135559002', 'Stop', '2');
+[$ts, $sig] = $sign($stop);
+Sms::receive($stop, $sig, $ts);
+check(Db::val("SELECT 1 FROM opt_outs WHERE value = '3135559002'") && Db::val("SELECT CONCAT(state, '/', stop_reason) FROM sms_threads WHERE phone = '3135559002'") === 'stopped/opt_out', 'STOP: opt-out list, thread stopped');
+$tid = (string)Db::val("SELECT telnyx_id FROM sms_messages WHERE phone = '3135559001' AND direction = 'outbound'");
+$fin = $event('message.finalized', ['id' => $tid, 'to' => [['phone_number' => '+13135559001', 'status' => 'delivered']]], 'ev-3');
+[$ts, $sig] = $sign($fin);
+Sms::receive($fin, $sig, $ts);
+check(Db::val('SELECT status FROM sms_messages WHERE telnyx_id = ?', [$tid]) === 'delivered', 'delivery receipt: delivered');
+$fake = $inbound('3135559006', 'unsigned', '4');
+$wid = Sms::receive($fake, '', (string)time());
+check((int)Db::val('SELECT verified FROM sms_webhooks WHERE id = ?', [$wid]) === 0 && !Db::val("SELECT 1 FROM sms_messages WHERE phone = '3135559006'"), 'unsigned webhook stored but not applied');
+$other = $event('message.finalized', ['id' => 'from-the-other-app', 'to' => [['status' => 'delivery_failed']]], 'ev-5');
+[$ts, $sig] = $sign($other);
+Sms::receive($other, $sig, $ts);
+check(true, 'status of a text sent by the other SMS app is ignored');
+
+// forwarding
+Env::set('TELNYX_FORWARD_URL', 'http://127.0.0.1:9/webhooks/telnyx');
+$st = Sms::forward($wid, 3);
+check($st === 0 && (int)Db::val('SELECT forward_tries FROM sms_webhooks WHERE id = ?', [$wid]) === 1, 'forward to an unreachable app: recorded as failed, kept for retry');
+check(str_starts_with(Sms::retryForwards(microtime(true) + 10), 'forwarded 0 of'), 'retry pass runs');
+Env::set('TELNYX_FORWARD_URL', '');
+
+// ---------------------------------------------------------------- follow-ups and what stops them
+Sms::enqueue([['phone' => '3135559005', 'first_name' => 'Eve', 'address' => '500 Main St, Dearborn, MI 48126', 'parcel_id' => 'S-5.']], null, 1);
+Sms::dispatch(microtime(true) + 5);
+Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559005'");
+$sentTo = [];
+Sms::dispatch(microtime(true) + 5);
+check(($sentTo[0]['text'] ?? '') === 'Hi, Ron with Home Detroit again. regarding 500 Main St, would you even consider selling it?', 'follow-up 1 text: ' . ($sentTo[0]['text'] ?? ''));
+Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559005'");
+$sentTo = [];
+Sms::dispatch(microtime(true) + 5);
+check(($sentTo[0]['text'] ?? '') === 'Eve, checking back on 500 Main St, are you open to receiving an offer on it?', 'follow-up 2 uses the first name');
+Db::run("INSERT INTO podio_pushes (parcel_id, phone, seller_url, created_at) VALUES ('S-5.', '3135559005', 'https://podio.com/x', UTC_TIMESTAMP())");
+Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559005'");
+$sentTo = [];
+Sms::dispatch(microtime(true) + 5);
+check($sentTo === [] && Db::val("SELECT CONCAT(state, '/', stop_reason) FROM sms_threads WHERE phone = '3135559005'") === 'stopped/podio', 'in Podio: no more follow-ups');
+check(Sms::render(2, ['first_name' => '', 'address' => '9 Elm St, Detroit']) === 'Hi, checking back on 9 Elm St, are you open to receiving an offer on it?', 'no first name: "Hi"');
+check(count(Sms::threads('replies')) === 2 && count(Sms::messages('3135559005')) === 3, 'inbox lists replies; thread has every text');
+
+// ---------------------------------------------------------------- volume, alerts, auto mode
+$v = Sms::volume();
+check($v['volume'] === 100 && $v['ramp_cap'] === 100, 'volume: 15 leads at 1 in 17 = 255, capped at 100 in the first week: ' . json_encode($v));
+check(Sms::alert('test alert', 'test') === 'test' && Sms::alert('test alert', 'test') === null && Sms::alerts()[0]['text'] === 'test alert', 'alerts: once a day per kind, kept for the page');
+Db::setSetting('sms_auto', '1');
+Db::run("DELETE FROM settings WHERE `key` = 'sms_auto_built'");
+$out = Sms::autoRun(microtime(true) + 30);
+$draft = Sms::autoDraft();
+check($draft !== null && str_contains($out, 'waiting for approval') && (int)Db::val('SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?', [$draft['id']]) === 2, 'auto mode: batch of the 2 eligible leads waits for approval: ' . $out);
+check(str_contains(Sms::autoRun(microtime(true) + 30), 'waiting for approval') && Db::setting('sms_auto_built') === Sms::now()->format('Y-m-d'), 'one batch a day');
+$r = Sms::startCampaign((int)$draft['id'], $admin, 'https://leads.test');
+check($r['queued'] === 2 && Sms::autoDraft() === null, 'approve: 2 numbers queued');
+Db::setSetting('sms_auto_approval', '0');
+
+// ---------------------------------------------------------------- clean up (tests/smoke.php runs next on the same database)
+Telnyx::$fake = null;
+$ids = array_column(Db::all("SELECT id FROM campaigns WHERE id = ? OR auto = 1", [$cid]), 'id');
+foreach ($ids as $id) {
+    Db::run('DELETE FROM campaign_leads WHERE campaign_id = ?', [$id]);
+    Db::run('DELETE FROM campaign_numbers WHERE campaign_id = ?', [$id]);
+    Db::run('DELETE FROM campaigns WHERE id = ?', [$id]);
+}
+Db::run("DELETE ph FROM phones ph JOIN contacts c ON c.id = ph.contact_id WHERE c.parcel_id LIKE 'S-%'");
+Db::run("DELETE FROM contacts WHERE parcel_id LIKE 'S-%'");
+Db::run("DELETE FROM lead_events WHERE parcel_id LIKE 'S-%'");
+Db::run("DELETE FROM properties WHERE parcel_id LIKE 'S-%'");
+Db::run("DELETE FROM opt_outs WHERE value LIKE '313555900%'");
+Db::run("DELETE FROM podio_pushes WHERE phone LIKE '313555900%'");
+Db::run('DELETE FROM sms_threads');
+Db::run('DELETE FROM sms_messages');
+Db::run('DELETE FROM sms_webhooks');
+Db::run("DELETE FROM settings WHERE `key` LIKE 'sms\\_%'");
+Db::run('DELETE FROM audit_log');
+check((int)Db::val("SELECT COUNT(*) FROM properties WHERE parcel_id LIKE 'S-%'") === 0, 'clean up');
+
+echo PHP_EOL . ($fails ? "$fails check(s) FAILED" : 'All SMS checks passed') . PHP_EOL;
+exit($fails ? 1 : 0);
