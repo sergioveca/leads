@@ -33,6 +33,7 @@ final class Sms
         'sms_end' => '16:00',
         'sms_daily_cap' => '900',        // every text of the day (T-Mobile allows the whole 10DLC brand 2,000 a day)
         'sms_max_per_run' => '60',       // per cron run (every 10 minutes)
+        'sms_pace' => '1',               // 1 = spread the day's due texts over the window; 0 = send them as fast as allowed
         'sms_followup_days' => '3,7,14', // days after the first text
         'sms_auto' => '0',               // auto mode: pick, trace and queue new contacts every sending day
         'sms_auto_approval' => '1',      // 1 = each day's batch waits for "Approve and send"
@@ -82,6 +83,7 @@ final class Sms
         Db::setSetting('sms_enabled', !empty($in['sms_enabled']) ? '1' : '0');
         Db::setSetting('sms_auto', !empty($in['sms_auto']) ? '1' : '0');
         Db::setSetting('sms_auto_approval', !empty($in['sms_auto_approval']) ? '1' : '0');
+        Db::setSetting('sms_pace', !empty($in['sms_pace']) ? '1' : '0');
         $days = array_values(array_unique(array_filter(array_map('intval', (array)($in['sms_days'] ?? [])), static fn($d) => $d >= 1 && $d <= 7)));
         sort($days);
         Db::setSetting('sms_days', implode(',', $days));
@@ -289,7 +291,7 @@ final class Sms
         }
         $minutesLeft = max(1, (int)ceil((self::at($now, self::setting('sms_end'))->getTimestamp() - $now->getTimestamp()) / 60));
         $runsLeft = max(1, (int)ceil($minutesLeft / 10) - 1);
-        $quota = min((int)self::setting('sms_max_per_run'), $capLeft, max(1, (int)ceil($due / $runsLeft)));
+        $quota = min((int)self::setting('sms_max_per_run'), $capLeft, self::setting('sms_pace') === '1' ? max(1, (int)ceil($due / $runsLeft)) : $due);
         $threads = Db::all("SELECT * FROM sms_threads WHERE state = 'active' AND next_at <= UTC_TIMESTAMP() ORDER BY step DESC, next_at, phone LIMIT " . (int)$quota);
         $sent = $follow = $stopped = $failed = 0;
         $note = '';

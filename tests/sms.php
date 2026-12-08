@@ -62,7 +62,7 @@ $addLead('S-5.', '500 MAIN', 'Eve', '3135559005');
 $addLead('S-6.', '600 MAIN', 'Fay', '3135559006');
 $addLead('S-7.', '700 MAIN', 'Gus', '3135559007');
 foreach (['sms_min_stack' => '0', 'sms_explore_pct' => '0', 'sms_enabled' => '1', 'sms_days' => '1,2,3,4,5,6,7', 'sms_start' => '00:00', 'sms_end' => '23:59',
-          'sms_max_per_run' => '60', 'sms_daily_cap' => '900', 'sms_auto' => '0', 'sms_auto_approval' => '1', 'sms_plan_hour' => '0'] as $k => $v) {
+          'sms_max_per_run' => '60', 'sms_pace' => '0', 'sms_daily_cap' => '900', 'sms_auto' => '0', 'sms_auto_approval' => '1', 'sms_plan_hour' => '0'] as $k => $v) {
     Db::setSetting($k, $v);
 }
 $picked = Sms::pick(10);

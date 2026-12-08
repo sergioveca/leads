@@ -97,6 +97,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
           <span class="mute small">Detroit time, 9 a.m.–9 p.m. at most.</span></p>
         <p class="filters"><label>Max texts a day<input type="number" name="sms_daily_cap" min="0" max="2000" value="<?= e($settings['sms_daily_cap']) ?>"></label>
           <label>Max per 10-minute run<input type="number" name="sms_max_per_run" min="1" max="300" value="<?= e($settings['sms_max_per_run']) ?>"></label></p>
+        <p><label><input type="checkbox" name="sms_pace" value="1" <?= $settings['sms_pace'] === '1' ? 'checked' : '' ?>> Spread the day's texts evenly over the window</label></p>
         <p class="mute small">T-Mobile allows the whole Vecanet 10DLC brand 2,000 texts a day (every client and number together).</p>
         <p class="filters"><label>Follow-ups after (days)<input type="text" name="sms_followup_days" value="<?= e($settings['sms_followup_days']) ?>" style="width:90px"></label>
           <span class="mute small">Up to 3. Any reply, STOP, failed delivery, DNC, Podio push or dead lead ends them.</span></p>
