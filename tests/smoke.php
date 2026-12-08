@@ -410,7 +410,7 @@ $c1 = Campaigns::draftCounts($dId, $admin, 'https://leads.test');
 check($c1['ready_leads'] === 1 && $c1['ready_numbers'] === 1 && $c1['untraced'] === 0 && $c1['no_mobile'] === 0 && Campaigns::untraced($dId) === [], 'draft counts after tracing: ' . json_encode($c1));
 check(str_contains(\Leads\SkipTrace::plainMessage(['submitted' => 1, 'matched' => 1, 'credits' => 2, 'message' => ''], 3, [$fresh]), 'sent 1 of 3 leads to DealMachine: 1 matched, 1 textable mobile, 2 credits. 2 were traced in the last 90 days (skipped, free).'), 'skip trace result in plain words');
 $sent = Campaigns::send($dId, $admin, 'https://leads.test');
-check($sent === ['numbers' => 1, 'properties' => 1] && Campaigns::find($dId)['status'] === 'sent' && Campaigns::find($dId)['sent_at'] !== null
+check($sent['numbers'] === 1 && $sent['properties'] === 1 && Campaigns::find($dId)['sms_mode'] === 'csv' && Campaigns::find($dId)['status'] === 'sent' && Campaigns::find($dId)['sent_at'] !== null
     && count(Campaigns::rows($dId, $admin, 'https://leads.test')) === 1, 'sending a draft records its numbers, marks it sent, CSV has the row: ' . json_encode($sent));
 check(Campaigns::deleteDraft($dId) === false && Campaigns::add($dId, [], $admin)['added'] === 0, 'a sent campaign cannot be deleted as a draft');
 $d2 = Campaigns::createDraft('Throwaway', 'x', $admin);
