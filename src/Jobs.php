@@ -58,6 +58,7 @@ final class Jobs
         $this->step('sms_import', fn() => Sms::processImports(microtime(true) + max(5, min(90, $this->left() - 40))), 30);
         $this->every('sms_forward_retry', 240, fn() => Sms::retryForwards(microtime(true) + 20), 25);
         $this->every('sms_checks', 3600, fn() => Sms::checks(), 10);
+        $this->every('text_costs', 3600, fn() => Costs::backfillTextCosts(), 10);
         if (Sms::setting('sms_auto') === '1') {
             $this->step('sms_plan', fn() => SmsPlanner::run(microtime(true) + min(120, $this->left() - 30)), 60);
         }

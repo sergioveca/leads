@@ -539,6 +539,86 @@ switch (true) {
             . (\Leads\Sms::setting('sms_enabled') === '1' ? '.' : ' once sending is turned on (SMS page).'));
         View::redirect('/campaign?id=' . $cid);
 
+    // ---------------------------------------------------------------- Reports: weekly lead report (PDF) and costs
+    case $path === '/reports':
+        Auth::require(true);
+        $periods = \Leads\Costs::periods();
+        $period = array_key_exists($_GET['period'] ?? '', $periods) ? (string)$_GET['period'] : 'this_month';
+        [$from, $to] = $periods[$period];
+        $okDate = static fn($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v);
+        if ($okDate($_GET['from'] ?? null) && $okDate($_GET['to'] ?? null) && $_GET['from'] <= $_GET['to']) {
+            [$from, $to, $period] = [(string)$_GET['from'], (string)$_GET['to'], 'custom'];
+        }
+        View::render('reports', [
+            'periods' => $periods, 'period' => $period, 'from' => $from, 'to' => $to, 'sum' => \Leads\Costs::summary($from, $to),
+            'costs' => \Leads\Costs::all(), 'weeks' => \Leads\LeadReport::weeks(),
+            'prices' => array_combine(array_keys(\Leads\Costs::DEFAULTS), array_map([\Leads\Costs::class, 'setting'], array_keys(\Leads\Costs::DEFAULTS))),
+        ], 'Reports');
+        break;
+
+    case $path === '/reports/prices' && $method === 'POST':
+        Auth::require(true);
+        \Leads\Costs::savePrices($_POST);
+        Auth::audit('report_prices', json_encode(array_intersect_key($_POST, \Leads\Costs::DEFAULTS)));
+        View::flash('Prices saved.');
+        View::redirect('/reports');
+
+    case $path === '/reports/costs/add' && $method === 'POST':
+        Auth::require(true);
+        $err = \Leads\Costs::add($_POST);
+        if ($err === null) {
+            Auth::audit('cost_add', mb_substr((string)($_POST['name'] ?? '') . ' ' . ($_POST['amount'] ?? ''), 0, 200));
+        }
+        View::flash($err ?? 'Cost added.', $err ? 'err' : 'ok');
+        View::redirect('/reports');
+
+    case $path === '/reports/costs/end' && $method === 'POST':
+        Auth::require(true);
+        $on = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_POST['on'] ?? '')) ? (string)$_POST['on'] : null;
+        \Leads\Costs::end((int)($_POST['id'] ?? 0), $on);
+        Auth::audit('cost_' . ($on ? 'end' : 'delete'), 'cost ' . (int)($_POST['id'] ?? 0));
+        View::flash($on ? 'That cost stops counting after today.' : 'Cost deleted.');
+        View::redirect('/reports');
+
+    case $path === '/reports/leads':
+        Auth::require(true);
+        $week = \Leads\LeadReport::monday(preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['week'] ?? '')) ? (string)$_GET['week'] : 'now');
+        $frozen = \Leads\LeadReport::frozen($week);
+        $rows = $frozen['rows'] ?? [];
+        $error = null;
+        if (!$frozen) {
+            try {
+                $rows = \Leads\LeadReport::fromPodio($week);
+            } catch (\Throwable $e) {
+                $error = 'Podio could not be read: ' . $e->getMessage();
+            }
+        }
+        $vars = ['week' => $week, 'end' => date('Y-m-d', strtotime($week . ' +6 days')), 'rows' => $rows, 'frozen' => $frozen, 'error' => $error,
+            'rate' => $frozen ? (float)$frozen['rate'] : (float)\Leads\Costs::setting('rate_hd_lead'), 'asOf' => date('M j, Y')];
+        extract($vars);
+        require LEADS_ROOT . '/views/lead_report.php';
+        break;
+
+    case $path === '/reports/leads/freeze' && $method === 'POST':
+        Auth::require(true);
+        $week = \Leads\LeadReport::monday((string)($_POST['week'] ?? 'now'));
+        try {
+            $keep = array_flip(array_map('intval', (array)($_POST['keep'] ?? [])));
+            $rows = array_values(array_filter(\Leads\LeadReport::fromPodio($week), static fn($r) => isset($keep[(int)$r['item_id']])));
+            $f = \Leads\LeadReport::freeze($week, $rows, (string)($_POST['invoice'] ?? ''), isset($user['id']) ? (int)$user['id'] : null);
+            Auth::audit('lead_report_freeze', "week $week: {$f['leads']} leads, \${$f['total']}" . ($f['invoice'] ? " ({$f['invoice']})" : ''));
+        } catch (\Throwable $e) {
+            View::flash('Podio could not be read: ' . $e->getMessage(), 'err');
+        }
+        View::redirect('/reports/leads?week=' . $week);
+
+    case $path === '/reports/leads/unfreeze' && $method === 'POST':
+        Auth::require(true);
+        $week = \Leads\LeadReport::monday((string)($_POST['week'] ?? 'now'));
+        \Leads\LeadReport::unfreeze($week);
+        Auth::audit('lead_report_unfreeze', "week $week");
+        View::redirect('/reports/leads?week=' . $week);
+
     // ---------------------------------------------------------------- SMS (Home Detroit, Telnyx)
     case $path === '/sms':
         Auth::require(true);

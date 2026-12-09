@@ -134,5 +134,10 @@ page /sms "bad signature"
 WK=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'X-Leads-Worker: wrong' "$BASE/sms/worker")
 if [ "$WK" = '403' ]; then echo "ok   POST /sms/worker without the token: 403"; else echo "FAIL /sms/worker: $WK"; fails=$((fails+1)); fi
 
+# Reports tab: costs and the weekly lead report (no Podio in CI: the page says so instead of failing)
+page /reports "Costs and profit"
+page "/reports?period=last_month" "Weekly lead reports"
+page "/reports/leads?week=2026-12-07" "Seller Leads Detail"
+
 rm -f "$JAR" "$JAR.csv"
 [ $fails -eq 0 ] && echo "All HTTP checks passed" || { echo "$fails HTTP check(s) FAILED"; exit 1; }

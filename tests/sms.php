@@ -301,6 +301,46 @@ Db::run('DELETE FROM sms_imports');
 Db::run('DELETE FROM campaign_numbers WHERE campaign_id = ?', [$impId]);
 Db::run('DELETE FROM campaigns WHERE id = ?', [$impId]);
 
+// ---------------------------------------------------------------- Reports: costs and the weekly lead report
+check(Sms::cost(['cost' => ['amount' => '0.0040', 'currency' => 'USD']]) === 0.004 && Sms::cost([]) === null, 'Telnyx cost read from the webhook payload');
+check(abs(\Leads\Costs::fixedFor(['amount' => 365, 'period' => 'month', 'starts_on' => '2026-01-01', 'ends_on' => null], '2026-12-01', '2026-12-01') - 12.0) < 0.001
+    && abs(\Leads\Costs::fixedFor(['amount' => 70, 'period' => 'week', 'starts_on' => '2026-12-03', 'ends_on' => null], '2026-12-01', '2026-12-07') - 50.0) < 0.001,
+    'fixed costs: a monthly cost per day, a weekly cost from its start date');
+$today = Sms::now()->format('Y-m-d');
+check(\Leads\Costs::add(['name' => 'Hosting', 'amount' => '30', 'period' => 'month', 'workspace_id' => '', 'starts_on' => $today]) === null
+    && \Leads\Costs::add(['name' => '', 'amount' => '5', 'starts_on' => $today]) !== null, 'add a cost; a cost without a name is refused');
+Db::run("UPDATE sms_messages SET cost = 0.005 WHERE direction = 'outbound' AND status <> 'error' LIMIT 2");
+Db::setSetting('cost_dm_credit', '0.1');
+Db::run("INSERT INTO skiptrace_runs (client_id, workspace_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at) VALUES (NULL, 1, NULL, 'test', 10, 5, 10, 'test', UTC_TIMESTAMP())");
+$s = \Leads\Costs::summary($today, $today);
+check(abs($s['clients'][1]['dm'] - 1.0) < 0.001 && $s['clients'][1]['credits'] === 10 && $s['priced'] === 2 && abs($s['clients'][1]['sms'] - 0.01) < 0.0001
+    && $s['clients'][1]['sms_estimated'] > 0 && abs($s['shared']['fixed'] - 30 * 12 / 365) < 0.001 && $s['total']['cost'] > $s['clients'][1]['cost'],
+    'costs: priced texts, the rest estimated, credits x price, shared fixed cost in the total: ' . json_encode($s['clients'][1]));
+Db::run("DELETE FROM skiptrace_runs WHERE trigger_type = 'test'");
+Db::run('DELETE FROM costs');
+
+$item = static fn(int $id, int $no, string $created, string $seller) => ['item_id' => $id, 'app_item_id' => $no, 'created_on' => $created, 'link' => "https://podio.com/x/$no", 'title' => $seller,
+    'fields' => [['label' => 'Seller Contact', 'values' => [['value' => ['title' => $seller]]]],
+                 ['label' => 'Property Address Map', 'values' => [['value' => '13383 Wade St, Detroit, MI 48213, USA', 'formatted' => '13383 Wade St, Detroit, MI 48213, USA']]],
+                 ['label' => 'Lead Status', 'values' => [['value' => ['text' => 'Add to Followup']]]]]];
+\Leads\LeadReport::$fake = static fn(string $a, string $b): array => [
+    $item(901, 6600, '2026-12-07 05:30:00', 'Before Monday ET'),    // Dec 7 00:30 Detroit: in the week
+    $item(902, 6601, '2026-12-08 15:00:00', 'Ann Seller'),
+    $item(903, 6602, '2026-12-14 04:59:00', 'Sunday Night'),        // Dec 13 23:59 Detroit: in the week
+    $item(904, 6603, '2026-12-14 05:00:00', 'Next Week'),           // Dec 14 00:00 Detroit: next week
+];
+check(\Leads\LeadReport::monday('2026-12-10') === '2026-12-07' && \Leads\LeadReport::monday('2026-12-07') === '2026-12-07', 'weeks start on Monday');
+$rows = \Leads\LeadReport::fromPodio('2026-12-07');
+check(count($rows) === 3 && $rows[1]['seller'] === 'Ann Seller' && $rows[1]['status'] === 'Add to Followup' && str_starts_with($rows[1]['address'], '13383 Wade St')
+    && $rows[0]['podio'] === 6600, 'lead report: the Detroit Monday-Sunday week, seller, address and status from Podio');
+$f = \Leads\LeadReport::freeze('2026-12-07', array_slice($rows, 0, 2), 'INV-000002', null);
+check((int)$f['leads'] === 2 && (float)$f['total'] === 24.0 && $f['invoice'] === 'INV-000002' && count($f['rows']) === 2, 'freeze: the ticked leads, $12 each, with the invoice number');
+\Leads\LeadReport::$fake = static fn() => [];
+check(count(\Leads\LeadReport::frozen('2026-12-07')['rows']) === 2, 'a frozen week does not change when Podio does');
+\Leads\LeadReport::unfreeze('2026-12-07');
+check(\Leads\LeadReport::frozen('2026-12-07') === null, 'unfreeze');
+\Leads\LeadReport::$fake = null;
+
 // ---------------------------------------------------------------- clean up (tests/smoke.php runs next on the same database)
 Telnyx::$fake = null;
 $ids = array_column(Db::all("SELECT id FROM campaigns WHERE id = ? OR auto = 1", [$cid]), 'id');

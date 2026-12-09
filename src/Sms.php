@@ -553,8 +553,8 @@ final class Sms
             if (strlen($phone) !== 10) {
                 return;
             }
-            $ins = Db::run("INSERT IGNORE INTO sms_messages (phone, direction, body, status, telnyx_id, from_number, created_at) VALUES (?, 'inbound', ?, 'received', ?, ?, UTC_TIMESTAMP())",
-                [$phone, $text, isset($p['id']) ? (string)$p['id'] : null, (string)($p['to'][0]['phone_number'] ?? '')])->rowCount();
+            $ins = Db::run("INSERT IGNORE INTO sms_messages (phone, direction, body, status, telnyx_id, from_number, cost, created_at) VALUES (?, 'inbound', ?, 'received', ?, ?, ?, UTC_TIMESTAMP())",
+                [$phone, $text, isset($p['id']) ? (string)$p['id'] : null, (string)($p['to'][0]['phone_number'] ?? ''), self::cost($p)])->rowCount();
             if ($ins === 0) {
                 return; // same message again
             }
@@ -589,6 +589,9 @@ final class Sms
             }
             $st = (string)($p['to'][0]['status'] ?? '');
             $err = $p['errors'][0] ?? null;
+            if (($cost = self::cost($p)) !== null) {
+                Db::run('UPDATE sms_messages SET cost = ? WHERE id = ?', [$cost, $msg['id']]); // what Telnyx charged (Reports tab)
+            }
             if ($st === 'delivered') {
                 Db::run("UPDATE sms_messages SET status = 'delivered', delivered_at = UTC_TIMESTAMP() WHERE id = ?", [$msg['id']]);
             } elseif (in_array($st, ['delivery_failed', 'sending_failed'], true)) {
@@ -602,6 +605,13 @@ final class Sms
                 Db::run('UPDATE sms_messages SET status = ? WHERE id = ?', [mb_substr($st, 0, 24), $msg['id']]);
             }
         }
+    }
+
+    /** What Telnyx charged for a message (payload.cost.amount in USD: rate + carrier fee), or null when not given yet. */
+    public static function cost(array $p): ?float
+    {
+        $amount = $p['cost']['amount'] ?? null;
+        return is_numeric($amount) ? round((float)$amount, 5) : null;
     }
 
     /** Forwards a stored webhook, unchanged, to the current SMS app (TELNYX_FORWARD_URL). */

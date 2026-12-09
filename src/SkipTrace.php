@@ -190,8 +190,9 @@ final class SkipTrace
         }
         $msg = sprintf('%d submitted, %d matched, %d credits', count($props), $matched, $credits);
         Db::run(
-            'INSERT INTO skiptrace_runs (client_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
-            [$creditClient, $userId, $trigger, count($props), $matched, $credits, $msg]
+            'INSERT INTO skiptrace_runs (client_id, workspace_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at)
+             VALUES (?, (SELECT workspace_id FROM properties WHERE parcel_id = ?), ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
+            [$creditClient, (string)array_key_first($props), $userId, $trigger, count($props), $matched, $credits, $msg]
         );
         return ['submitted' => count($props), 'matched' => $matched, 'credits' => $credits, 'message' => $msg];
     }
@@ -271,8 +272,9 @@ final class SkipTrace
             Db::run("UPDATE properties SET dm_address = '' WHERE parcel_id = ?", [$pid]);
         }
         Db::run(
-            'INSERT INTO skiptrace_runs (client_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at) VALUES (?, NULL, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
-            [$creditClient, 'address_backfill', count($props), count($done), $credits, sprintf('address backfill: %d looked up, %d found, %d credits', count($props), count($done), $credits)]
+            'INSERT INTO skiptrace_runs (client_id, workspace_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at)
+             VALUES (?, (SELECT workspace_id FROM properties WHERE parcel_id = ?), NULL, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
+            [$creditClient, (string)array_key_first($props), 'address_backfill', count($props), count($done), $credits, sprintf('address backfill: %d looked up, %d found, %d credits', count($props), count($done), $credits)]
         );
         return count($props);
     }

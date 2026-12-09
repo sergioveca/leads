@@ -1,0 +1,157 @@
+<?php
+declare(strict_types=1);
+
+namespace Leads;
+
+/**
+ * Weekly "Seller Leads Detail" for Home Detroit's invoices (docs/reports.md): every Seller Lead in their Podio whose
+ * Lead Source is ours (PODIO_LEAD_SOURCE, "4Return - County Leads APP"), created Monday–Sunday (Detroit time), at
+ * $ rate_hd_lead each. Read live from Podio (so leads typed in by hand count too) until it is frozen for an invoice;
+ * a frozen week never changes. The page prints to PDF.
+ */
+final class LeadReport
+{
+    /** Test hook: replaces the Podio read (returns raw Podio items). */
+    public static ?\Closure $fake = null;
+
+    /** Monday of the week containing $date (Detroit). */
+    public static function monday(string $date): string
+    {
+        $d = new \DateTimeImmutable($date, new \DateTimeZone(Costs::TZ));
+        return $d->modify('monday this week')->format('Y-m-d');
+    }
+
+    /** The last $n weeks, newest first, with their frozen report if any. */
+    public static function weeks(int $n = 10): array
+    {
+        $mon = self::monday('now');
+        $frozen = [];
+        foreach (Db::all('SELECT week_start, invoice, leads, total, created_at FROM lead_reports WHERE workspace_id = 1') as $r) {
+            $frozen[$r['week_start']] = $r;
+        }
+        $out = [];
+        for ($i = 0; $i < $n; $i++) {
+            $w = (new \DateTimeImmutable($mon))->modify("-$i week")->format('Y-m-d');
+            $out[] = ['week' => $w, 'end' => (new \DateTimeImmutable($w))->modify('+6 days')->format('Y-m-d'), 'frozen' => $frozen[$w] ?? null, 'current' => $i === 0];
+        }
+        return $out;
+    }
+
+    /** Text of a Podio field value (category, app reference, location, text, number, date). */
+    private static function value(array $item, string $label): string
+    {
+        foreach ($item['fields'] ?? [] as $f) {
+            if (Podio::norm((string)($f['label'] ?? '')) !== Podio::norm($label)) {
+                continue;
+            }
+            $out = [];
+            foreach ($f['values'] ?? [] as $v) {
+                $x = $v['value'] ?? null;
+                $out[] = is_array($x) ? (string)($x['text'] ?? $x['title'] ?? $x['formatted'] ?? $x['value'] ?? '') : (string)($v['formatted'] ?? $x ?? '');
+            }
+            return trim(implode(', ', array_filter($out, static fn($s) => $s !== '')));
+        }
+        return '';
+    }
+
+    /**
+     * The week's leads from Podio, oldest first.
+     *
+     * @return array<int, array{podio:int, item_id:int, added:string, seller:string, address:string, status:string, link:string, phone:string}>
+     */
+    public static function fromPodio(string $week): array
+    {
+        $end = (new \DateTimeImmutable($week))->modify('+6 days')->format('Y-m-d');
+        [$a, $b] = Costs::utcRange($week, $end);
+        if (self::$fake !== null) {
+            $items = (self::$fake)($a, $b);
+        } else {
+            if (!Podio::configured()) {
+                throw new \RuntimeException('PODIO_* is not set in the server .env.');
+            }
+            $app = Podio::app(PodioSeller::sellerApp());
+            $src = Podio::field($app, 'Lead Source');
+            $want = Podio::norm((string)Env::get('PODIO_LEAD_SOURCE', '4Return - County Leads APP'));
+            $opt = null;
+            foreach ($src['options'] ?? [] as $o) {
+                if (Podio::norm($o['text']) === $want) {
+                    $opt = (int)$o['id'];
+                }
+            }
+            if (!$src || $opt === null) {
+                throw new \RuntimeException('Podio: the Seller Leads app has no Lead Source option "' . Env::get('PODIO_LEAD_SOURCE', '4Return - County Leads APP') . '".');
+            }
+            $items = [];
+            for ($offset = 0; $offset < 3000; $offset += 200) {
+                $r = Podio::call('POST', '/item/app/' . $app['app_id'] . '/filter/', [
+                    'filters' => ['created_on' => ['from' => substr($a, 0, 10), 'to' => substr($b, 0, 10)], (string)$src['id'] => [$opt]],
+                    'sort_by' => 'created_on', 'sort_desc' => false, 'limit' => 200, 'offset' => $offset,
+                ]);
+                $items = array_merge($items, $r['items'] ?? []);
+                if (count($r['items'] ?? []) < 200) {
+                    break;
+                }
+            }
+        }
+        $phones = [];
+        foreach (Db::all('SELECT seller_item_id, phone FROM podio_pushes WHERE seller_item_id IS NOT NULL') as $p) {
+            $phones[(int)$p['seller_item_id']] = (string)$p['phone'];
+        }
+        $tz = new \DateTimeZone(Costs::TZ);
+        $rows = [];
+        foreach ($items as $it) {
+            $created = (string)($it['created_on'] ?? '');
+            if ($created < $a || $created >= $b) {
+                continue; // Podio's date filter is by whole days: keep the exact Detroit week
+            }
+            $rows[] = [
+                'podio' => (int)($it['app_item_id'] ?? 0),
+                'item_id' => (int)($it['item_id'] ?? 0),
+                'added' => (new \DateTimeImmutable($created, new \DateTimeZone('UTC')))->setTimezone($tz)->format('Y-m-d H:i'),
+                'seller' => self::value($it, 'Seller Contact') ?: (string)($it['title'] ?? ''),
+                'address' => self::value($it, 'Property Address Map'),
+                'status' => self::value($it, 'Lead Status'),
+                'link' => (string)($it['link'] ?? ''),
+                'phone' => $phones[(int)($it['item_id'] ?? 0)] ?? '',
+            ];
+        }
+        usort($rows, static fn($x, $y) => [$x['added'], $x['podio']] <=> [$y['added'], $y['podio']]);
+        return $rows;
+    }
+
+    public static function frozen(string $week): ?array
+    {
+        $r = Db::one('SELECT * FROM lead_reports WHERE workspace_id = 1 AND week_start = ?', [$week]);
+        if ($r) {
+            $r['rows'] = json_decode((string)$r['rows'], true) ?: [];
+        }
+        return $r;
+    }
+
+    /** Freezes the ticked leads of a week for an invoice. Replaces an earlier freeze of the same week. */
+    public static function freeze(string $week, array $rows, string $invoice, ?int $userId): array
+    {
+        $rate = (float)Costs::setting('rate_hd_lead');
+        Db::run('INSERT INTO lead_reports (workspace_id, week_start, invoice, rate, leads, total, `rows`, created_by, created_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE invoice = VALUES(invoice), rate = VALUES(rate), leads = VALUES(leads), total = VALUES(total), `rows` = VALUES(`rows`),
+                   created_by = VALUES(created_by), created_at = UTC_TIMESTAMP()',
+            [$week, mb_substr(trim($invoice), 0, 40) ?: null, $rate, count($rows), count($rows) * $rate, json_encode(array_values($rows)), $userId]);
+        return self::frozen($week);
+    }
+
+    public static function unfreeze(string $week): void
+    {
+        Db::run('DELETE FROM lead_reports WHERE workspace_id = 1 AND week_start = ?', [$week]);
+    }
+
+    /** "Nov 25: 10 · Dec 1: 21" */
+    public static function byDay(array $rows): string
+    {
+        $n = [];
+        foreach ($rows as $r) {
+            $d = (new \DateTimeImmutable(substr($r['added'], 0, 10)))->format('M j');
+            $n[$d] = ($n[$d] ?? 0) + 1;
+        }
+        return implode(' · ', array_map(static fn($d, $c) => "$d: $c", array_keys($n), $n));
+    }
+}
