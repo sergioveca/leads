@@ -128,6 +128,20 @@ final class Sms
         return new \DateTimeImmutable('now', new \DateTimeZone(self::TZ));
     }
 
+    /** "Mon–Fri 9 a.m.–5 p.m. Detroit time" from the sending settings. */
+    public static function windowLabel(): string
+    {
+        $names = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat', 7 => 'Sun'];
+        $d = self::days();
+        sort($d);
+        $days = $d === [1, 2, 3, 4, 5] ? 'Mon–Fri' : ($d === [1, 2, 3, 4, 5, 6, 7] ? 'every day' : implode(', ', array_map(static fn($x) => $names[$x] ?? '?', $d)));
+        $t = static function (string $hhmm): string {
+            [$h, $m] = array_map('intval', explode(':', $hhmm) + [1 => 0]);
+            return ($h % 12 ?: 12) . ($m ? sprintf(':%02d', $m) : '') . ($h < 12 ? ' a.m.' : ' p.m.');
+        };
+        return $days . ' ' . $t(self::setting('sms_start')) . '–' . $t(self::setting('sms_end')) . ' Detroit time';
+    }
+
     private static function days(): array
     {
         return array_map('intval', array_filter(explode(',', self::setting('sms_days'))));

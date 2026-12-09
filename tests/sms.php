@@ -122,6 +122,18 @@ check(Sms::nextSlot($fri)->format('Y-m-d H:i') === '2026-12-14 09:00', 'Friday 5
 check(Sms::nextSlot(new \DateTimeImmutable('2026-12-09 07:15', $tz))->format('Y-m-d H:i') === '2026-12-09 09:00'
     && Sms::nextSlot(new \DateTimeImmutable('2026-12-09 11:20', $tz))->format('H:i') === '11:20', 'before 9: 9:00 same day; inside the window: now');
 check(!Sms::inWindow(new \DateTimeImmutable('2026-12-12 10:00', $tz)) && Sms::inWindow(new \DateTimeImmutable('2026-12-10 16:59', $tz)), 'window: not Saturday, yes Thursday 4:59 pm');
+check(Sms::windowLabel() === 'Mon–Fri 9 a.m.–5 p.m. Detroit time', 'window label: ' . Sms::windowLabel());
+
+// API key shape check (never shows the key)
+$keyCases = ['' => 'empty', 'Bearer KEYabc' => 'Bearer', 'KEY0123456789 0123456789012345678901234567' => 'space',
+    "KEY0123456789\u{200B}0123456789012345678901234567" => 'invisible', 'MCowBQYDK2VwAyEA0123456789012345678901234567890=' => 'does not start',
+    'KEY0123' => 'cut off', 'KEY0123456789ABCDEFGHIJ_0123456789abcdefghij' => null];
+foreach ($keyCases as $k => $want) {
+    Env::set('TELNYX_API_KEY', (string)$k);
+    $got = Telnyx::keyProblem();
+    check($want === null ? $got === null : ($got !== null && str_contains($got, $want)), "API key check: $want" . ($got ? " ($got)" : ''));
+}
+Env::set('TELNYX_API_KEY', '');
 Db::setSetting('sms_days', '1,2,3,4,5,6,7');
 Db::setSetting('sms_start', '00:00');
 Db::setSetting('sms_end', '23:59');

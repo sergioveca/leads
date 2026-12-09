@@ -10,6 +10,8 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
 
 <?php if (!$configured): ?>
 <div class="flash err">Telnyx is not configured: TELNYX_API_KEY and TELNYX_FROM_NUMBER must be in the server .env.</div>
+<?php elseif (($keyProblem = LeadsTelnyx::keyProblem()) !== null): ?>
+<div class="flash err">Texts will fail: <?= e($keyProblem) ?></div>
 <?php endif; ?>
 
 <div class="grid2">

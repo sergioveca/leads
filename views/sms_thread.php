@@ -24,7 +24,8 @@ $main = $props[0] ?? null;
     <form method="post" action="/sms/reply" style="margin-top:12px">
       <?= csrf_field() ?><input type="hidden" name="phone" value="<?= e($phone) ?>">
       <textarea name="text" rows="2" maxlength="480" style="width:100%" placeholder="Reply as Home Detroit…"></textarea>
-      <p><button>Send text</button> <span class="mute small">9 a.m.–9 p.m. Detroit time. Ends the automatic follow-ups.</span></p>
+      <p><button>Send text</button> <span class="mute small">Replies you type here: 9 a.m.–9 p.m. Detroit time (legal limit).
+        Automatic texts: <?= e(LeadsSms::windowLabel()) ?>. Sending a reply ends the automatic follow-ups.</span></p>
     </form>
     <?php endif; ?>
   </div>

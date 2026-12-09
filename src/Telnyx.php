@@ -17,6 +17,35 @@ final class Telnyx
         return (string)Env::get('TELNYX_API_KEY', '') !== '' && self::from() !== '';
     }
 
+    /**
+     * What is wrong with TELNYX_API_KEY, judged from its shape only (never shows the key), or null if it looks right.
+     * Telnyx v2 API keys start with "KEY" and are one unbroken string.
+     */
+    public static function keyProblem(): ?string
+    {
+        $k = (string)Env::get('TELNYX_API_KEY', '');
+        if ($k === '') {
+            return 'TELNYX_API_KEY is empty in the server .env.';
+        }
+        if (preg_match('/^bearers/i', $k)) {
+            return 'TELNYX_API_KEY starts with "Bearer": put only the key itself (KEY…) after the = sign.';
+        }
+        if (preg_match('/s/', $k)) {
+            return 'TELNYX_API_KEY contains a space or line break: paste the key again on one line.';
+        }
+        if (preg_match('/[^!-~]/', $k)) {
+            return 'TELNYX_API_KEY contains an invisible or non-ASCII character: type the line again or paste the key as plain text.';
+        }
+        if (!str_starts_with($k, 'KEY')) {
+            return 'TELNYX_API_KEY does not start with "KEY": it is probably the public key, a profile ID or another value. '
+                . 'Create one in the Telnyx portal: Account Settings › Keys & Credentials › API Keys.';
+        }
+        if (strlen($k) < 40) {
+            return 'TELNYX_API_KEY is only ' . strlen($k) . ' characters long: it looks cut off. Copy the whole key again.';
+        }
+        return null;
+    }
+
     /** Sending numbers (comma separated in TELNYX_FROM_NUMBER; the first one for now). */
     public static function from(): string
     {
@@ -40,6 +69,9 @@ final class Telnyx
         } else {
             if (!self::configured()) {
                 throw new TelnyxError('Telnyx is not configured: add TELNYX_API_KEY and TELNYX_FROM_NUMBER to .env.', 0, 'config');
+            }
+            if (($problem = self::keyProblem()) !== null) {
+                throw new TelnyxError($problem, 0, 'config');
             }
             $r = Http::request('POST', 'https://api.telnyx.com/v2/messages', [
                 'Authorization: Bearer ' . Env::get('TELNYX_API_KEY'),
