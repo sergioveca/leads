@@ -297,8 +297,9 @@ final class SkipTrace
         if (!$rows) {
             return 0;
         }
-        [$key] = self::keyFor(null);
+        [$key, $creditClient] = self::keyFor(null);
         $dm = new DealMachine($key);
+        $credits = 0;
         $byCounty = [];
         foreach ($rows as $p) {
             $fips = DealMachine::FIPS[$p['county'] ?? 'WAYNE'] ?? null;
@@ -311,6 +312,7 @@ final class SkipTrace
         foreach ($byCounty as $fips => $apnToPid) {
             $apns = array_keys($apnToPid);
             $res = $dm->enrichByApn($apns, 'none', (string)$fips);
+            $credits += (int)($res['credits']['used'] ?? 0);
             foreach ($res['data'] ?? [] as $i => $r) {
                 $pid = $apnToPid[(string)($r['input']['apn'] ?? $apns[$i] ?? '')] ?? null;
                 if ($pid !== null && !empty($r['matched'])) {
@@ -319,6 +321,14 @@ final class SkipTrace
             }
             // not found by APN (matched by address the first time): not listed as far as we know, so not retried
             Db::run('UPDATE properties SET dm_listed = 0 WHERE dm_listed IS NULL AND parcel_id IN (' . implode(',', array_fill(0, count($apnToPid), '?')) . ')', array_values($apnToPid));
+        }
+        if ($credits > 0) {
+            // DealMachine charges a little for these re-checks: counted, so the cycle total matches DealMachine's
+            Db::run(
+                'INSERT INTO skiptrace_runs (client_id, workspace_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at)
+                 VALUES (?, (SELECT workspace_id FROM properties WHERE parcel_id = ?), NULL, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
+                [$creditClient, (string)$rows[0]['parcel_id'], 'market_check', count($rows), count($rows), $credits, sprintf('market status re-check: %d leads, %d credits', count($rows), $credits)]
+            );
         }
         return count($rows);
     }
