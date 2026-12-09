@@ -126,6 +126,7 @@ if grep -q 'status,exclusive_client,delivered_at,delivery_channel' <<<"$HDR"; th
 
 # SMS page, a thread, and the Telnyx webhook (unsigned: stored and acknowledged, not applied)
 page /sms "Conversations"
+page /leads "● Auto"
 page "/sms?f=all" "Save SMS settings"
 page "/sms/thread?phone=3135550001" "Conversation"
 HOOK=$(curl -sS -w ' %{http_code}' -H 'Content-Type: application/json' --data '{"data":{"event_type":"message.received","id":"ci-1","payload":{"text":"hi","from":{"phone_number":"+13135550001"}}}}' "$BASE/telnyx/webhook")

@@ -779,6 +779,24 @@ switch (true) {
         View::flash('Follow-ups stopped' . (!empty($_POST['optout']) ? ' and the number is on the opt-out list.' : '.'));
         View::redirect('/sms/thread?phone=' . $phone);
 
+    case $path === '/sms/auto' && $method === 'POST':
+        // top-bar play / pause: automatic texting (master switch) and the planner together
+        Auth::require(true);
+        $play = ($_POST['do'] ?? '') === 'play';
+        \Leads\Db::setSetting('sms_enabled', $play ? '1' : '0');
+        \Leads\Db::setSetting('sms_auto', $play ? '1' : '0');
+        Auth::audit('sms_auto_' . ($play ? 'play' : 'pause'), 'top bar');
+        if ($play) {
+            try {
+                \Leads\Sms::workerWatchdog(); // start sending right away when inside the window
+            } catch (\Throwable) {
+            }
+        }
+        View::flash($play ? 'Auto mode ON: texting (' . \Leads\Sms::windowLabel() . ') and the planner are running.'
+            : 'Auto mode PAUSED: no automatic texts and no planner traces until you press play. Queued texts wait; replies still come in.');
+        $back = (string)($_POST['back'] ?? '/');
+        View::redirect(str_starts_with($back, '/') && !str_starts_with($back, '//') ? $back : '/');
+
     case $path === '/sms/test' && $method === 'POST':
         Auth::require(true);
         $phone = \Leads\Telnyx::phone10((string)($_POST['phone'] ?? ''));

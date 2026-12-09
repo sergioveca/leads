@@ -22,8 +22,18 @@
     <?php if ($u['role'] === 'admin'): ?><a href="/reports" class="<?= str_starts_with((string)$here, '/reports') ? 'on' : '' ?>">Reports</a><?php endif; ?>
     <?php if ($u['role'] === 'admin'): ?><a href="/admin" class="<?= str_starts_with((string)$here, '/admin') ? 'on' : '' ?>">Admin</a><?php endif; ?>
   </nav>
+  <?php if ($u['role'] === 'admin'): $autoOn = (static function () { try { return \Leads\Sms::setting('sms_enabled') === '1' && \Leads\Sms::setting('sms_auto') === '1'; } catch (\Throwable) { return false; } })(); ?>
+  <form method="post" action="/sms/auto" class="autosw" style="margin-left:auto;margin-right:12px;display:flex;align-items:center;gap:6px"
+        onsubmit="return confirm(<?= e(json_encode($autoOn ? 'Pause auto mode? Texting and the planner stop within a minute; queued texts wait.' : 'Start auto mode? Texting (in the sending window) and the planner resume.')) ?>)"><?= csrf_field() ?>
+    <input type="hidden" name="back" value="<?= e((string)($_SERVER['REQUEST_URI'] ?? '/')) ?>">
+    <input type="hidden" name="do" value="<?= $autoOn ? 'pause' : 'play' ?>">
+    <span class="small" title="Auto mode = automatic texting + the SMS planner (Home Detroit)"><?= $autoOn ? '<span style="color:#1a7f37">● Auto on</span>' : '<span style="color:#b42318">● Auto paused</span>' ?></span>
+    <button title="<?= $autoOn ? 'Pause automatic texting and the planner' : 'Start automatic texting and the planner' ?>"
+            style="min-width:44px;font-size:16px;line-height:1;padding:6px 10px;<?= $autoOn ? '' : 'background:#1a7f37;color:#fff;border-color:#1a7f37' ?>"><?= $autoOn ? '⏸' : '▶' ?></button>
+  </form>
+  <?php endif; ?>
   <?php $wsAll = \Leads\Workspace::all(); if (count($wsAll) > 1): $wsNow = \Leads\Workspace::current(); ?>
-  <form method="post" action="/workspace" class="ws" style="margin-left:auto;margin-right:12px"><?= csrf_field() ?>
+  <form method="post" action="/workspace" class="ws" style="<?= $u['role'] === 'admin' ? '' : 'margin-left:auto;' ?>margin-right:12px"><?= csrf_field() ?>
     <input type="hidden" name="back" value="<?= e((string)$here) ?>">
     <select name="ws" onchange="this.form.submit()" title="Workspace: leads, lists and campaigns of one client market" style="font-weight:600">
       <?php foreach ($wsAll as $w): ?><option value="<?= (int)$w['id'] ?>" <?= $w['id'] === $wsNow ? 'selected' : '' ?>><?= e($w['name']) ?></option><?php endforeach; ?>
