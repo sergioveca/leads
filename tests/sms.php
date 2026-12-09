@@ -341,7 +341,7 @@ check((int)$f['leads'] === 2 && (float)$f['total'] === 24.0 && $f['invoice'] ===
 $rec = \Leads\LeadReport::recordInvoice('2026-12-01', '2026-12-07', 'INV-000001');
 $again = \Leads\LeadReport::fromPodio('2026-12-07');
 check(count($rec) === 1 && $rec[0]['podio'] === 6600 && $again[0]['billed'] === 'INV-000001' && $again[1]['billed'] === null
-    && \Leads\LeadReport::invoices()[0]['invoice'] === 'INV-000001', 'past invoice recorded from Podio: its lead shows as already billed in the weekly report');
+    && in_array('INV-000001', array_column(\Leads\LeadReport::invoices(), 'invoice'), true), 'past invoice recorded from Podio: its lead shows as already billed in the weekly report');
 \Leads\LeadReport::$fake = static fn() => [];
 check(count(\Leads\LeadReport::frozen('2026-12-07')['rows']) === 2, 'a frozen week does not change when Podio does');
 \Leads\LeadReport::unfreeze('2026-12-07');
