@@ -14,7 +14,7 @@
           <?php endif; ?></dd>
         <dt>Slack bot token</dt><dd><input type="password" name="slack_bot_token" value="" autocomplete="off" placeholder="<?= \Leads\Slack::token() !== '' ? 'Saved (leave empty to keep)' : 'xoxb-…' ?>" style="width:320px">
           <label class="small"><input type="checkbox" name="slack_bot_token_clear" value="1"> remove</label>
-          <div class="mute small">Bot token of the "4Return Core Alerts" Slack app (scope chat:write, bot invited to the channel). With it, reply cards are posted by Leads and "In Podio" goes into the card's thread. Stored encrypted.</div></dd>
+          <div class="mute small">Bot token of the "Ron AI" Slack app (Bot User OAuth Token, xoxb-…). With it, seller reply cards are posted as Ron AI and "In Podio" goes into the card's thread; system alerts stay on 4Return Core Alerts (webhook). Stored encrypted.</div></dd>
         <dt>Slack channel</dt><dd><input type="text" name="slack_channel" value="<?= e((string)\Leads\Db::setting('slack_channel', '')) ?>" placeholder="#hd-acq-replies or channel id" style="width:220px">
           <span class="small"><?= \Leads\Slack::canThread() ? '<span class="chip okc">Threads on</span>' : '<span class="chip">Webhook only (no threads)</span>' ?></span></dd>
       </dl>
