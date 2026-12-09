@@ -61,7 +61,8 @@ final class Jobs
         $this->every('text_costs', 3600, fn() => Costs::backfillTextCosts(), 10);
         $this->step('tracerfy', fn() => Tracerfy::tick(), 20); // only approved jobs: nothing is sent without approval
         if (Sms::setting('sms_auto') === '1') {
-            $this->step('sms_plan', fn() => SmsPlanner::run(microtime(true) + min(120, $this->left() - 30)), 60);
+            // 35 s is enough to plan (tracing continues on later runs), so the Admin page's ~50 s rounds plan too
+            $this->step('sms_plan', fn() => SmsPlanner::run(microtime(true) + max(25, min(120, $this->left() - 5))), 35);
         }
         $this->step('treasurer', fn() => 'imported ' . Treasurer::import(20000) . ' rows', 10);
         $this->daily('treasurer_watch', fn() => Treasurer::watch());
