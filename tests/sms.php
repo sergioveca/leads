@@ -109,16 +109,16 @@ check(str_starts_with(Sms::dispatch(microtime(true) + 5), 'off'), 'kill switch: 
 Db::setSetting('sms_enabled', '1');
 Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() + INTERVAL 3 DAY WHERE phone = '3135559001'");
 
-// sending window and the next slot (weekdays 9-4)
+// sending window and the next slot (weekdays 9-5)
 Db::setSetting('sms_days', '1,2,3,4,5');
 Db::setSetting('sms_start', '09:00');
-Db::setSetting('sms_end', '16:00');
+Db::setSetting('sms_end', '17:00');
 $tz = new \DateTimeZone(Sms::TZ);
-$fri = new \DateTimeImmutable('2026-12-11 16:30', $tz);
-check(Sms::nextSlot($fri)->format('Y-m-d H:i') === '2026-12-14 09:00', 'Friday 4:30 pm: next slot Monday 9:00');
+$fri = new \DateTimeImmutable('2026-12-11 17:30', $tz);
+check(Sms::nextSlot($fri)->format('Y-m-d H:i') === '2026-12-14 09:00', 'Friday 5:30 pm: next slot Monday 9:00');
 check(Sms::nextSlot(new \DateTimeImmutable('2026-12-09 07:15', $tz))->format('Y-m-d H:i') === '2026-12-09 09:00'
     && Sms::nextSlot(new \DateTimeImmutable('2026-12-09 11:20', $tz))->format('H:i') === '11:20', 'before 9: 9:00 same day; inside the window: now');
-check(!Sms::inWindow(new \DateTimeImmutable('2026-12-12 10:00', $tz)) && Sms::inWindow(new \DateTimeImmutable('2026-12-10 15:59', $tz)), 'window: not Saturday, yes Thursday 3:59 pm');
+check(!Sms::inWindow(new \DateTimeImmutable('2026-12-12 10:00', $tz)) && Sms::inWindow(new \DateTimeImmutable('2026-12-10 16:59', $tz)), 'window: not Saturday, yes Thursday 4:59 pm');
 Db::setSetting('sms_days', '1,2,3,4,5,6,7');
 Db::setSetting('sms_start', '00:00');
 Db::setSetting('sms_end', '23:59');

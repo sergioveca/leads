@@ -8,7 +8,7 @@ namespace Leads;
  *
  * - One thread per phone number: the day 0 text, then up to 3 follow-ups (day 3, 7, 14 by default). Any reply,
  *   an opt-out, a failed delivery, a Podio push, DNC, or a dead lead stops the follow-ups.
- * - The cron sends what is due (dispatch), paced over the sending window (weekdays 9-4 Detroit time by default,
+ * - The cron sends what is due (dispatch), paced over the sending window (weekdays 9-5 Detroit time by default,
  *   every setting is on the SMS page) and capped per day.
  * - Telnyx webhooks land on /telnyx/webhook; every event is also forwarded unchanged to the current SMS app
  *   (TELNYX_FORWARD_URL), which keeps posting the Slack cards. Failed forwards are retried by the cron.
@@ -30,7 +30,7 @@ final class Sms
         'sms_enabled' => '0',            // master switch: nothing is sent while off
         'sms_days' => '1,2,3,4,5',       // ISO weekdays (1 = Monday)
         'sms_start' => '09:00',          // Detroit time
-        'sms_end' => '16:00',
+        'sms_end' => '17:00',
         'sms_daily_cap' => '900',        // every text of the day (T-Mobile allows the whole 10DLC brand 2,000 a day)
         'sms_max_per_run' => '60',       // per cron run (every 10 minutes)
         'sms_pace' => '1',               // 1 = spread the day's due texts over the window; 0 = send them as fast as allowed

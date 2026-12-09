@@ -29,7 +29,7 @@ keeps posting the Slack cards and its own campaigns keep working. Later, when Le
 1. A Home Detroit draft campaign › **Text with Leads** (or auto mode, below) records its numbers like a CSV export
    and opens one thread per number (`sms_threads`, phone = 10 digits).
 2. The cron (`Jobs::run`, first step `sms_send`, every 10 min) sends what is due inside the sending window
-   (default Mon–Fri 9:00–16:00 Detroit time), follow-ups first, paced so the day's queue spreads over the window
+   (default Mon–Fri 9:00–17:00 Detroit time, Home Detroit's hours), follow-ups first, paced so the day's queue spreads over the window
    (`ceil(due / runs left)`, max per run), ~3 texts a second, and never more than the daily cap.
 3. Sequence (editable on `/sms`): day 0, then follow-ups 3, 7 and 14 days after the first text (moved to the next
    sending slot when they land outside the window):
