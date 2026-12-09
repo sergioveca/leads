@@ -449,7 +449,8 @@ while (Scoring::rescore(5000) > 0) {
 }
 $ms = Db::all("SELECT parcel_id, type, source_ref, event_date, amount FROM signals WHERE parcel_id = '01-13-21-202-025' AND active = 1");
 check(in_array('tax_big', Motivators::evaluate($mp, $ms), true) && in_array('tax_pending', Motivators::evaluate($mp, $ms), true), 'owes $5k+ and pending (2099 list)');
-check(str_contains((string)Db::val("SELECT score_reasons FROM properties WHERE parcel_id = '01-13-21-202-025'"), 'Owes $10,737 in back taxes'), 'score explains the amount owed: ' . Db::val("SELECT CONCAT(score, ' | ', COALESCE(score_reasons, 'NULL'), ' | ', needs_score) FROM properties WHERE parcel_id = '01-13-21-202-025'"));
+$owedMax = number_format((float)Db::val("SELECT MAX(amount) FROM signals WHERE parcel_id = '01-13-21-202-025' AND type = 'tax_forfeiture' AND active = 1"));
+check(str_contains((string)Db::val("SELECT score_reasons FROM properties WHERE parcel_id = '01-13-21-202-025'"), 'Owes $' . $owedMax . ' in back taxes'), 'score explains the amount owed (the largest list amount, $' . $owedMax . '; the real yearly lists in data/ add later years)');
 $mq = static fn(array $in) => array_column(Db::all('SELECT p.parcel_id FROM properties p WHERE ' . LeadQuery::where(LeadQuery::filters($in + ['view' => 'all', 'status' => 'any']))[0] . ' ORDER BY p.parcel_id', LeadQuery::where(LeadQuery::filters($in + ['view' => 'all', 'status' => 'any']))[1]), 'parcel_id');
 // the real 2026 Macomb list is also loaded, so check the fixtures by inclusion
 $fxIds = ['01-13-21-202-024', '01-13-21-202-025', '01-13-21-202-026'];
