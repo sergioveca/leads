@@ -974,6 +974,18 @@ switch (true) {
         }
         exit;
 
+    case $path === '/admin/dm-usage.json':
+        // DealMachine's own view of the account: plan credits, used, remaining, billing cycle (read-only)
+        Auth::require(true);
+        header('Content-Type: application/json');
+        try {
+            [$key] = SkipTrace::keyFor(null);
+            echo json_encode((new DealMachine($key))->usage(), JSON_UNESCAPED_SLASHES);
+        } catch (Throwable $e) {
+            echo json_encode(['error' => $e->getMessage()]);
+        }
+        exit;
+
     case $path === '/admin/dm-probe.json':
         // one already-traced Detroit lead re-enriched by APN (repeats are free), with and without the listing / type fields
         Auth::require(true);
