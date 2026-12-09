@@ -1,6 +1,6 @@
 <?php
 /** @var string $filter @var array $threads @var array $stats @var array $settings @var ?array $plan @var int $pool @var ?array $draft
- *  @var array $alerts @var bool $configured @var bool $inWindow @var ?array $job @var ?array $autoJob @var string $q @var int $page @var array $counts */
+ *  @var array $alerts @var bool $configured @var bool $inWindow @var ?array $job @var ?array $autoJob @var string $q @var int $page @var array $counts @var int $tfMisses */
 $on = $settings['sms_enabled'] === '1';
 $auto = $settings['sms_auto'] === '1';
 $days = array_map('intval', explode(',', $settings['sms_days']));
@@ -43,6 +43,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
       <dt>Goal</dt><dd><b><?= (int)$plan['goal'] ?></b> Podio leads · <b><?= number_format((float)$plan['expected'], 1) ?></b> expected from today's texts
         (<?= number_format((float)$plan['expected_sent'], 1) ?> from texts already sent) · <?= number_format($stats['podio_today']) ?> in Podio so far</dd>
       <?php if ($plan['short_reason']): ?><dt>Short</dt><dd class="status-error"><?= e($plan['short_reason']) ?></dd><?php endif; ?>
+      <?php if ($tfMisses > 0): ?><dt>Tracerfy</dt><dd><?= number_format($tfMisses) ?> DealMachine misses could be traced again · <a href="/tracerfy">approve on Tracerfy</a></dd><?php endif; ?>
       <dt>Room left today</dt><dd><?= number_format((int)$plan['capacity']) ?> texts at the <?= e($plan['pace']) ?> pause</dd>
       <dt>Credits</dt><dd><?= number_format((int)$plan['credits_spent']) ?> of <?= number_format((int)$plan['credits_budget']) ?> spent today
         <span class="mute small">(<?= e((string)($pd['credits_per_lead'] ?? '?')) ?> credits and <?= e((string)($pd['numbers_per_lead'] ?? '?')) ?> textable numbers per traced lead · <?= number_format((int)($pd['traceable'] ?? 0)) ?> leads left to trace)</span></dd>

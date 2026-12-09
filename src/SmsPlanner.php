@@ -414,7 +414,8 @@ final class SmsPlanner
             Db::setSetting('sms_plan_said', $today);
             Sms::alert("Today's plan: $line", null);
         } elseif ($short !== null && (int)$now->format('G') >= 9) {
-            Sms::alert("Behind on today's goal: $short.", 'plan_short');
+            $tf = Tracerfy::configured() ? Tracerfy::candidates() : 0;
+            Sms::alert("Behind on today's goal: $short." . ($tf > 0 ? " Tracerfy could trace $tf DealMachine misses: approve on https://leads.4-return.com/tracerfy" : ''), 'plan_short');
         }
         if ($did) {
             Sms::workerWatchdog();

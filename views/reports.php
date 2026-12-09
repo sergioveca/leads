@@ -7,7 +7,7 @@ $cols = array_merge(array_values($sum['clients']), [$sum['shared'], $sum['total'
 
 <div class="card">
   <h2 style="margin-top:0">Weekly lead reports <span class="mute small">Home Detroit · attach the PDF to the Melio invoice</span></h2>
-  <p class="mute small">Every Seller Lead in Home Detroit's Podio with Lead Source “4Return - County Leads APP”, created Monday–Sunday (Detroit time),
+  <p class="mute small">Every Seller Lead 4Return added to Home Detroit's Podio (our Podio login or Lead Source “4Return - County Leads APP”), created Monday–Sunday (Detroit time),
     at <?= e($usd((float)$prices['rate_hd_lead'])) ?> each. Open a week, untick anything not billable, add the invoice number, and click
     <b>Freeze for invoice</b>: a frozen week never changes. Then <b>Save as PDF</b>.</p>
   <table>
@@ -60,6 +60,7 @@ $cols = array_merge(array_values($sum['clients']), [$sum['shared'], $sum['total'
     <tr><td>Texts (Telnyx)</td><?php foreach ($cols as $c): ?><td class="right"><?= e($usd($c['sms'] + $c['sms_estimated'])) ?><?= $c['sms_estimated'] > 0 ? '<div class="mute small">incl. ' . e($usd($c['sms_estimated'])) . ' est.</div>' : '' ?></td><?php endforeach; ?></tr>
     <tr><td class="small">Texts out · in</td><?php foreach ($cols as $c): ?><td class="right small"><?= number_format($c['texts_out']) ?> · <?= number_format($c['texts_in']) ?></td><?php endforeach; ?></tr>
     <tr><td>Skip tracing (DealMachine)</td><?php foreach ($cols as $c): ?><td class="right"><?= e($usd($c['dm'])) ?><div class="mute small"><?= number_format($c['credits']) ?> credits</div></td><?php endforeach; ?></tr>
+    <tr><td>Skip tracing (<a href="/tracerfy">Tracerfy</a>)</td><?php foreach ($cols as $c): ?><td class="right"><?= e($usd($c['tf'])) ?></td><?php endforeach; ?></tr>
     <tr><td>Fixed costs</td><?php foreach ($cols as $c): ?><td class="right"><?= e($usd($c['fixed'])) ?></td><?php endforeach; ?></tr>
     <tr><td><b>Costs</b></td><?php foreach ($cols as $c): ?><td class="right"><b><?= e($usd($c['cost'])) ?></b></td><?php endforeach; ?></tr>
     <tr><td><b>Profit</b> <span class="mute small">(shared costs only in the total)</span></td><?php foreach ($cols as $c): ?><td class="right"><b class="<?= $c['profit'] < 0 ? 'status-error' : 'status-ok' ?>"><?= e($usd($c['profit'])) ?></b></td><?php endforeach; ?></tr>
@@ -110,7 +111,8 @@ $cols = array_merge(array_values($sum['clients']), [$sum['shared'], $sum['total'
     <form method="post" action="/reports/prices">
       <?= csrf_field() ?>
       <p class="filters"><label>DealMachine, $ per credit<input type="number" name="cost_dm_credit" step="0.0001" min="0" value="<?= e($prices['cost_dm_credit']) ?>" style="width:100px"></label>
-        <span class="mute small">Plan price ÷ credits in the plan.</span></p>
+        <span class="mute small">Plan price ÷ credits in the plan.</span>
+        <label>Tracerfy, $ per credit<input type="number" name="cost_tf_credit" step="0.0001" min="0" value="<?= e($prices['cost_tf_credit']) ?>" style="width:100px"></label></p>
       <p class="filters"><label>Home Detroit, $ per lead<input type="number" name="rate_hd_lead" step="0.01" min="0" value="<?= e($prices['rate_hd_lead']) ?>" style="width:100px"></label>
         <label>Kortwin, $ per campaign<input type="number" name="rate_kortwin_campaign" step="0.01" min="0" value="<?= e($prices['rate_kortwin_campaign']) ?>" style="width:100px"></label></p>
       <p><button>Save prices</button></p>

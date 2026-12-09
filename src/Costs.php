@@ -19,6 +19,7 @@ final class Costs
 
     public const DEFAULTS = [
         'cost_dm_credit' => '0',          // USD per DealMachine credit (plan price / credits in the plan)
+        'cost_tf_credit' => '0.02',       // USD per Tracerfy credit (pay as you go; a hit is 1 credit normal, 2 advanced)
         'rate_hd_lead' => '12',           // Home Detroit: USD per Podio lead
         'rate_kortwin_campaign' => '200', // Kortwin: USD per campaign (~800 records)
     ];
@@ -85,7 +86,7 @@ final class Costs
     {
         [$a, $b] = self::utcRange($from, $to);
         $blank = static fn(string $name) => ['name' => $name, 'revenue' => 0.0, 'leads' => 0, 'campaigns' => 0, 'texts_out' => 0, 'texts_in' => 0,
-            'sms' => 0.0, 'sms_estimated' => 0.0, 'credits' => 0, 'dm' => 0.0, 'fixed' => 0.0, 'fixed_items' => []];
+            'sms' => 0.0, 'sms_estimated' => 0.0, 'credits' => 0, 'dm' => 0.0, 'tf' => 0.0, 'fixed' => 0.0, 'fixed_items' => []];
         $clients = [];
         foreach (self::CLIENTS as $ws => $name) {
             $clients[$ws] = $blank($name);
@@ -118,6 +119,11 @@ final class Costs
             $clients[$ws]['credits'] += (int)$r['c'];
             $clients[$ws]['dm'] += (int)$r['c'] * $price;
         }
+        // Tracerfy (second skip tracer): the cost of each finished job
+        foreach (Db::all('SELECT workspace_id AS ws, SUM(cost) AS c FROM tracerfy_jobs WHERE status = \'done\' AND done_at >= ? AND done_at < ? GROUP BY ws', [$a, $b]) as $r) {
+            $ws = isset($clients[(int)$r['ws']]) ? (int)$r['ws'] : 1;
+            $clients[$ws]['tf'] += (float)$r['c'];
+        }
 
         // fixed costs
         foreach (Db::all('SELECT * FROM costs WHERE starts_on <= ? AND (ends_on IS NULL OR ends_on >= ?) ORDER BY name', [$to, $from]) as $c) {
@@ -142,7 +148,7 @@ final class Costs
         $clients[2]['revenue'] = $clients[2]['campaigns'] * (float)self::setting('rate_kortwin_campaign');
 
         $sum = static function (array $c): array {
-            $c['cost'] = $c['sms'] + $c['sms_estimated'] + $c['dm'] + $c['fixed'];
+            $c['cost'] = $c['sms'] + $c['sms_estimated'] + $c['dm'] + $c['tf'] + $c['fixed'];
             $c['profit'] = $c['revenue'] - $c['cost'];
             $c['per_lead'] = $c['leads'] > 0 ? $c['cost'] / $c['leads'] : null;
             return $c;
@@ -153,7 +159,7 @@ final class Costs
         $shared = $sum($shared);
         $total = $blank('Total');
         foreach (array_merge(array_values($clients), [$shared]) as $c) {
-            foreach (['revenue', 'leads', 'campaigns', 'texts_out', 'texts_in', 'sms', 'sms_estimated', 'credits', 'dm', 'fixed'] as $k) {
+            foreach (['revenue', 'leads', 'campaigns', 'texts_out', 'texts_in', 'sms', 'sms_estimated', 'credits', 'dm', 'tf', 'fixed'] as $k) {
                 $total[$k] += $c[$k];
             }
         }

@@ -59,6 +59,7 @@ final class Jobs
         $this->every('sms_forward_retry', 240, fn() => Sms::retryForwards(microtime(true) + 20), 25);
         $this->every('sms_checks', 3600, fn() => Sms::checks(), 10);
         $this->every('text_costs', 3600, fn() => Costs::backfillTextCosts(), 10);
+        $this->step('tracerfy', fn() => Tracerfy::tick(), 20); // only approved jobs: nothing is sent without approval
         if (Sms::setting('sms_auto') === '1') {
             $this->step('sms_plan', fn() => SmsPlanner::run(microtime(true) + min(120, $this->left() - 30)), 60);
         }

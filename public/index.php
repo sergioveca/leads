@@ -652,8 +652,36 @@ switch (true) {
             'job' => Db::one("SELECT * FROM job_state WHERE job = 'sms_send'"), 'autoJob' => Db::one("SELECT * FROM job_state WHERE job = 'sms_plan'"),
             'past' => \Leads\Sms::pastCampaigns(), 'skips' => \Leads\Sms::importSkips(),
             'bridge' => (string)\Leads\Env::get('SMS_HISTORY_BRIDGE_TOKEN', '') !== '',
+            'tfMisses' => \Leads\Tracerfy::candidates(),
         ], 'SMS');
         break;
+
+    // ---------------------------------------------------------------- Tracerfy: second skip tracer, approved by an admin
+    case $path === '/tracerfy':
+        Auth::require(true);
+        View::render('tracerfy', [
+            'configured' => \Leads\Tracerfy::configured(), 'candidates' => \Leads\Tracerfy::candidates(), 'jobs' => \Leads\Tracerfy::jobs(),
+            'balance' => \Leads\Tracerfy::configured() ? \Leads\Tracerfy::balance() : null, 'price' => \Leads\Tracerfy::price(),
+        ], 'Tracerfy');
+        break;
+
+    case $path === '/tracerfy/approve' && $method === 'POST':
+        Auth::require(true);
+        try {
+            $type = (string)($_POST['type'] ?? 'advanced');
+            $j = \Leads\Tracerfy::approve((int)($_POST['n'] ?? 0), $type, (int)$user['id']);
+            Auth::audit('tracerfy_approve', "job {$j['id']}: {$j['leads']} leads, $type, up to $" . number_format($j['max_cost'], 2));
+            View::flash("Approved: {$j['leads']} DealMachine misses go to Tracerfy ($type), at most $" . number_format($j['max_cost'], 2)
+                . '. The next cron run (within 10 minutes) sends them.');
+        } catch (\Throwable $e) {
+            View::flash($e->getMessage(), 'err');
+        }
+        View::redirect('/tracerfy');
+
+    case $path === '/tracerfy/cancel' && $method === 'POST':
+        Auth::require(true);
+        View::flash(\Leads\Tracerfy::cancel((int)($_POST['id'] ?? 0)) ? 'Cancelled: nothing was sent to Tracerfy.' : 'Only a job not sent yet can be cancelled.', 'ok');
+        View::redirect('/tracerfy');
 
     case $path === '/sms/import' && $method === 'POST':
         Auth::require(true);

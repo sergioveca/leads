@@ -7,7 +7,7 @@ namespace Leads;
 final class Http
 {
     /** @return array{status:int, body:string, headers:array<string,string>} */
-    public static function request(string $method, string $url, array $headers = [], ?string $body = null, int $timeout = 45): array
+    public static function request(string $method, string $url, array $headers = [], string|array|null $body = null, int $timeout = 45): array
     {
         $ch = curl_init($url);
         $respHeaders = [];
