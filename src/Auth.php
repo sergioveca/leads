@@ -11,16 +11,30 @@ final class Auth
             return;
         }
         $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+        // Stay signed in on known devices (desktop, Surface, phone, Slack's browser): the session lives 90 days, renewed
+        // each day it is used. PHP's default deletes session files after 24 idle minutes and the cookie used to end with
+        // the browser, which logged people out all the time. "Sign out" still ends it at once.
+        $life = self::REMEMBER_DAYS * 86400;
+        ini_set('session.gc_maxlifetime', (string)$life);
         session_name('leads_sid');
         session_save_path(LEADS_ROOT . '/storage/cache');
-        session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'secure' => $secure, 'httponly' => true, 'samesite' => 'Lax']);
+        $params = ['lifetime' => $life, 'path' => '/', 'secure' => $secure, 'httponly' => true, 'samesite' => 'Lax'];
+        session_set_cookie_params($params);
         session_start();
-        if (!empty($_SESSION['last_seen']) && time() - $_SESSION['last_seen'] > 8 * 3600) {
+        if (!empty($_SESSION['last_seen']) && time() - $_SESSION['last_seen'] > $life) {
             $_SESSION = [];
             session_regenerate_id(true);
         }
+        // slide the cookie's expiry forward once a day (PHP only sends it when the session id changes)
+        if (!headers_sent() && (int)($_SESSION['cookie_at'] ?? 0) < time() - 86400) {
+            setcookie(session_name(), session_id(), ['expires' => time() + $life, 'path' => '/', 'secure' => $secure, 'httponly' => true, 'samesite' => 'Lax']);
+            $_SESSION['cookie_at'] = time();
+        }
         $_SESSION['last_seen'] = time();
     }
+
+    /** Days a sign-in lasts on a device without use. */
+    public const REMEMBER_DAYS = 90;
 
     public static function user(): ?array
     {
