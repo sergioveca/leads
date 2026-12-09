@@ -309,7 +309,10 @@ check(abs(\Leads\Costs::fixedFor(['amount' => 365, 'period' => 'month', 'starts_
 $today = Sms::now()->format('Y-m-d');
 check(\Leads\Costs::add(['name' => 'Hosting', 'amount' => '30', 'period' => 'month', 'workspace_id' => '', 'starts_on' => $today]) === null
     && \Leads\Costs::add(['name' => '', 'amount' => '5', 'starts_on' => $today]) !== null, 'add a cost; a cost without a name is refused');
-Db::run("UPDATE sms_messages SET cost = 0.005 WHERE direction = 'outbound' AND status <> 'error' LIMIT 2");
+Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, cost, created_at) VALUES
+         ('3135559010', 'outbound', 'c1', 0, 'delivered', 0.005, UTC_TIMESTAMP()), ('3135559010', 'outbound', 'c2', 1, 'delivered', 0.005, UTC_TIMESTAMP()),
+         ('3135559010', 'outbound', 'c3', 2, 'sent', NULL, UTC_TIMESTAMP())");
+Db::run("UPDATE sms_messages SET cost = NULL WHERE phone <> '3135559010'");
 Db::setSetting('cost_dm_credit', '0.1');
 Db::run("INSERT INTO skiptrace_runs (client_id, workspace_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at) VALUES (NULL, 1, NULL, 'test', 10, 5, 10, 'test', UTC_TIMESTAMP())");
 $s = \Leads\Costs::summary($today, $today);
