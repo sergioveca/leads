@@ -40,6 +40,12 @@ final class DealMachine
         return $data;
     }
 
+    /** Field catalog (GET /fields): ids to request in enrichment. */
+    public function fields(): array
+    {
+        return $this->call('GET', '/fields');
+    }
+
     public function usage(): array
     {
         return $this->call('GET', '/usage');

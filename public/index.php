@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use Leads\Auth;
 use Leads\Campaigns;
+use LeadsDealMachine;
 use Leads\Db;
 use Leads\Env;
 use Leads\Jobs;
@@ -925,6 +926,22 @@ switch (true) {
         Auth::audit('settings_saved', json_encode($_POST['trace_min_score'] ?? null));
         View::flash('Settings saved.');
         View::redirect('/admin');
+
+    case $path === '/admin/dm-fields.json':
+        // DealMachine field ids about listing status / property type / units (to filter off-market 1-4 unit houses)
+        Auth::require(true);
+        header('Content-Type: application/json');
+        try {
+            [$key] = SkipTrace::keyFor(null);
+            $all = (new DealMachine($key))->fields();
+            $rows = $all['data'] ?? $all;
+            $q = (string)($_GET['q'] ?? 'mls|list|market|sale|type|unit|use');
+            $hit = array_values(array_filter(is_array($rows) ? $rows : [], static fn($f) => preg_match('/' . $q . '/i', json_encode($f)) === 1));
+            echo json_encode(['count' => is_array($rows) ? count($rows) : 0, 'matches' => array_slice($hit, 0, 80)], JSON_UNESCAPED_SLASHES);
+        } catch (Throwable $e) {
+            echo json_encode(['error' => $e->getMessage()]);
+        }
+        exit;
 
     case $path === '/admin/run.json' && $method === 'POST':
         // one ~50 s round of jobs; the Admin page calls this repeatedly until `pending` is empty

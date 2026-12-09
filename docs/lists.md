@@ -57,3 +57,6 @@ Until then, the free **sheriff's-deed** signal above covers mortgage foreclosure
 redemption period), and **estate transfers / estate owners** cover inherited properties.
 
 Not available as bulk public data: 36th District Court evictions and Wayne County divorce filings.
+
+## Only off-market houses of 1 to 4 units (v1.18.4)
+Home Detroit buys single-family and 2-4 unit houses that are not listed for sale. Detroit parcels are excluded (out of every list, the SMS pool and Tracerfy) unless the class is `RESIDENTIAL-IMPROVED` and the use code is a 1-4 unit house (`DetroitParcels::HOUSE_USES`: single, two, three, four family, income bungalow, duplex, half duplex, row house, carriage house, NEZ building; a blank use code is kept). Vacant land, condos, commercial, industrial, 5+ family and stand-alone garages are out. Macomb: commercial zoning is out. Listed for sale: `properties.dm_listed` (from DealMachine, once its field id is confirmed via `/admin/dm-fields.json`) excludes the lead.

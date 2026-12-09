@@ -180,6 +180,11 @@ foreach ($expect as $pid => $want) {
 check(!in_array('sheriff_sale', $php['T-SHERIFF-OLD.'], true), 'sheriff sale older than the redemption period is not "in redemption"');
 check(!in_array('rental_noncompliant', $php['T-RENT-OK.'], true) && in_array('landlord', $php['T-RENT-OK.'], true), 'rental with a certificate is a landlord, not non-compliant');
 check(!in_array('estate_owner', $php['T-RENT-BAD.'], true), '"REAL ESTATE SOLUTIONS INC" is not an estate');
+use Leads\Sources\DetroitParcels as DP;
+check(DP::exclusion('DOE, JANE', 'TAXABLE', 'RESIDENTIAL-VACANT', '')[0] && DP::exclusion('DOE, JANE', 'TAXABLE', 'COMMERCIAL-IMPROVED', '')[0]
+    && DP::exclusion('DOE, JANE', 'TAXABLE', 'RESIDENTIAL-IMPROVED', 'FIVE FAMILY')[0] && DP::exclusion('DOE, JANE', 'TAXABLE', 'RESIDENTIAL-IMPROVED', 'GARAGE - RESIDENTIAL STAND-ALONE')[0]
+    && !DP::exclusion('DOE, JANE', 'TAXABLE', 'RESIDENTIAL-IMPROVED', 'SINGLE FAMILY')[0] && !DP::exclusion('DOE, JANE', 'TAXABLE', 'RESIDENTIAL-IMPROVED', 'FOUR FAMILY')[0]
+    && !DP::exclusion('DOE, JANE', 'TAXABLE', 'RESIDENTIAL-IMPROVED', '')[0], 'only 1-4 unit houses: vacant land, condos, commercial, 5+ units and garages are excluded');
 check(str_contains((string)$props['T-SHERIFF-NEW.']['score_reasons'], 'sheriff sale') && (int)$props['T-SHERIFF-NEW.']['score'] >= 40, 'sheriff sale in redemption scores +40');
 check(str_contains((string)$props['T-INHERIT.']['score_reasons'], 'distress signals stacked'), 'stacked bonus for 3+ situations');
 check((int)$props['T-311.']['score'] >= 30 && str_contains((string)$props['T-311.']['score_reasons'], 'pre-sale inspection')

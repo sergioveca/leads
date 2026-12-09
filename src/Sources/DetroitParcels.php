@@ -13,7 +13,7 @@ final class DetroitParcels
 {
     public const JOB = 'detroit_parcels';
     private const FIELDS = 'parcel_id,address,zip_code,taxpayer_1,taxpayer_2,taxpayer_address,taxpayer_city,taxpayer_state,taxpayer_zip_code,'
-        . 'property_class_description,tax_status_description,amt_assessed_value,amt_taxable_value,year_built,total_floor_area,sale_date,amt_sale_price';
+        . 'property_class_description,use_code_description,tax_status_description,amt_assessed_value,amt_taxable_value,year_built,total_floor_area,sale_date,amt_sale_price';
 
     /** Returns number of parcels synced (0 when nothing is due). */
     public static function batch(int $size = 150): int
@@ -43,11 +43,11 @@ final class DetroitParcels
             $mailState = strtoupper(self::clean($a['taxpayer_state'] ?? ''));
             $owner1 = self::clean($a['taxpayer_1'] ?? '');
             $taxStatus = self::clean($a['tax_status_description'] ?? '');
-            [$excluded, $reason] = self::exclusion($owner1, $taxStatus);
+            [$excluded, $reason] = self::exclusion($owner1, $taxStatus, self::clean($a['property_class_description'] ?? ''), self::clean($a['use_code_description'] ?? ''));
             Db::run(
                 'UPDATE properties SET address = IF(? <> \'\', ?, address), zip = ?, owner1 = ?, owner2 = ?, mail_address = ?, mail_city = ?, mail_state = ?, mail_zip = ?,
                  property_class = ?, tax_status = ?, assessed_value = ?, taxable_value = ?, year_built = ?, building_sqft = ?, sale_date = ?, sale_price = ?,
-                 is_absentee = ?, is_out_of_state = ?, is_entity = ?, is_excluded = ?, exclude_reason = ?, parcel_synced_at = ?, needs_score = 1, updated_at = ?
+                 is_absentee = ?, is_out_of_state = ?, is_entity = ?, is_excluded = IF(dm_listed = 1, 1, ?), exclude_reason = IF(dm_listed = 1, 'Listed for sale (DealMachine)', ?), parcel_synced_at = ?, needs_score = 1, updated_at = ?
                  WHERE parcel_id = ?',
                 [
                     $addr, $addr, self::clean($a['zip_code'] ?? '') ?: null, $owner1 ?: null, self::clean($a['taxpayer_2'] ?? '') ?: null,
@@ -70,9 +70,19 @@ final class DetroitParcels
         return count($ids);
     }
 
-    /** Government, Land Bank and tax-exempt parcels are not acquisition leads. */
-    public static function exclusion(string $owner, string $taxStatus): array
+    /** Home Detroit buys houses of 1 to 4 units: Detroit use codes that qualify (blank = unknown, kept). */
+    public const HOUSE_USES = ['SINGLE FAMILY', 'TWO FAMILY', 'THREE FAMILY', 'FOUR FAMILY', 'INCOME BUNGALOW', 'HALF DUPLEX', 'DUPLEX',
+        'ROW HOUSE', 'CARRIAGE HOUSE', 'NEZ BLDG'];
+
+    /** Government, Land Bank and tax-exempt parcels, and anything that is not a 1-4 unit house, are not acquisition leads. */
+    public static function exclusion(string $owner, string $taxStatus, string $class = '', string $use = ''): array
     {
+        if ($class !== '' && strtoupper($class) !== 'RESIDENTIAL-IMPROVED') {
+            return [true, 'Not a 1-4 unit house: ' . mb_substr($class, 0, 60)];
+        }
+        if ($use !== '' && !in_array(strtoupper($use), self::HOUSE_USES, true)) {
+            return [true, 'Not a 1-4 unit house: ' . mb_substr($use, 0, 60)];
+        }
         if ($taxStatus !== '' && strtoupper($taxStatus) !== 'TAXABLE') {
             return [true, 'Not taxable: ' . mb_substr($taxStatus, 0, 80)];
         }

@@ -42,6 +42,10 @@ final class MacombParcels
             $owner = self::clean($a['ownername1'] ?? '');
             $addr = self::clean($a['ADDRESS'] ?? '');
             [$excluded, $reason] = self::exclusion($owner);
+            $class = self::propertyClass((string)($a['zoning'] ?? ''));
+            if (!$excluded && $class !== null && str_starts_with($class, 'COMMERCIAL')) {
+                [$excluded, $reason] = [true, 'Not a 1-4 unit house: ' . $class];
+            }
             $zip = preg_match('/\b(\d{5})\b/', (string)($a['propertyCityStateZip'] ?? ''), $m) ? $m[1] : null;
             Db::run(
                 'UPDATE properties SET address = IF(? <> \'\', ?, address), zip = COALESCE(?, zip), owner1 = ?, municipality = ?, apn = ?,
@@ -49,7 +53,7 @@ final class MacombParcels
                  parcel_synced_at = ?, needs_score = 1, updated_at = ? WHERE parcel_id = ?',
                 [
                     $addr, $addr, $zip, $owner ?: null, self::community((string)($a['CVT_NAME'] ?? '')), self::clean($a['TAX_ID'] ?? '') ?: null,
-                    self::propertyClass((string)($a['zoning'] ?? '')), self::int($a['mborsev_0'] ?? null), self::int($a['mbortax'] ?? null),
+                    $class, self::int($a['mborsev_0'] ?? null), self::int($a['mbortax'] ?? null),
                     DetroitParcels::isEntity($owner) ? 1 : 0, $excluded ? 1 : 0, $reason, $now, $now, $pid,
                 ]
             );
