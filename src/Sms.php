@@ -1178,15 +1178,32 @@ final class Sms
         $last = Db::one("SELECT step, created_at FROM sms_messages WHERE phone = ? AND direction = 'outbound' ORDER BY id DESC LIMIT 1", [$phone]);
         $which = $last && $last['step'] !== null ? ['First text', 'Follow-up 1', 'Follow-up 2', 'Follow-up 3'][min(3, (int)$last['step'])] ?? 'Text' : 'Earlier campaign (SMS app)';
         $campaign = !empty($t['campaign_id']) ? (string)Db::val('SELECT name FROM campaigns WHERE id = ?', [$t['campaign_id']]) : '';
-        $fields = [];
+        $tc = static fn(?string $s): string => ucwords(strtolower(trim((string)$s)));
+        $lines = ['*LEAD CONVERSATION - Home Detroit*', ''];
         if ($p) {
-            $owner = trim((string)($p['full_name'] ?? '')) ?: trim((string)($p['owner1'] ?? ''));
-            $where = trim((string)$p['address'] . ', ' . ucwords(strtolower((string)$p['municipality'])) . ' · ' . ucwords(strtolower((string)($p['county'] ?? 'WAYNE'))) . ' County');
-            $fields[] = "*Owner*\n" . ($owner !== '' ? $owner : 'unknown') . (trim((string)($p['owner2'] ?? '')) !== '' ? ' & ' . $p['owner2'] : '');
-            $fields[] = "*Property*\n" . $where;
+            $owner = trim((string)($p['full_name'] ?? '')) ?: $tc($p['owner1'] ?? '');
+            $owner2 = $tc($p['owner2'] ?? '');
+            $lines[] = '*Lead:* ' . ($owner !== '' ? $owner : 'unknown') . ($owner2 !== '' && stripos($owner, $owner2) === false ? ' & ' . $owner2 : '');
+        }
+        $lines[] = '*Phone:* <tel:+1' . $phone . '|+1 ' . substr($phone, 0, 3) . ' ' . substr($phone, 3, 3) . ' ' . substr($phone, 6) . '>';
+        if ($p) {
+            $state = strtoupper((string)($p['state'] ?? '')) ?: 'MI';
+            $lines[] = '*Property:* ' . $tc($p['address']) . ', ' . $tc($p['municipality']) . ', ' . $state . (!empty($p['zip']) ? ' ' . $p['zip'] : '')
+                . ' (' . $tc($p['county'] ?? 'Wayne') . ' County)';
+            $mail = trim((string)($p['mail_address'] ?? ''));
+            if ($mail !== '' && !PodioSeller::sameStreet($mail, (string)$p['address'])) {
+                $lines[] = '*Owner mails to:* ' . $tc($mail) . ', ' . $tc($p['mail_city'] ?? '') . ' ' . strtoupper((string)($p['mail_state'] ?? ''));
+            }
+            $sig = [];
+            foreach (Db::all('SELECT * FROM signals WHERE parcel_id = ? AND active = 1 ORDER BY event_date DESC LIMIT 4', [$p['parcel_id']]) as $s) {
+                $sig[] = Motivators::signalLabel($s) . ($s['type'] === 'tax_forfeiture' && $s['amount'] !== null ? ', owes ' . money($s['amount']) : '');
+            }
+            if ($sig) {
+                $lines[] = '*Why:* ' . implode(' · ', $sig);
+            }
             $val = [];
             if (!empty($p['dm_estimated_value'])) {
-                $val[] = 'value ' . money($p['dm_estimated_value']);
+                $val[] = money($p['dm_estimated_value']);
             }
             if (($p['dm_equity_pct'] ?? null) !== null) {
                 $val[] = round((float)$p['dm_equity_pct']) . '% equity';
@@ -1194,29 +1211,16 @@ final class Sms
             if (!empty($p['dm_beds'])) {
                 $val[] = (int)$p['dm_beds'] . ' bd / ' . (float)($p['dm_baths'] ?? 0) . ' ba';
             }
-            $fields[] = "*Score*\n" . (int)$p['score'] . ($val ? ' · ' . implode(' · ', $val) : '');
-            $mail = trim((string)($p['mail_address'] ?? ''));
-            if ($mail !== '') {
-                $fields[] = "*Mailing address*\n" . $mail . ', ' . ucwords(strtolower((string)($p['mail_city'] ?? ''))) . ' ' . ($p['mail_state'] ?? '');
-            }
-            $sig = [];
-            foreach (Db::all('SELECT * FROM signals WHERE parcel_id = ? AND active = 1 ORDER BY event_date DESC LIMIT 6', [$p['parcel_id']]) as $s) {
-                $d = $s['type'] === 'tax_forfeiture' && $s['amount'] !== null ? ' (owes ' . money($s['amount']) . ')' : '';
-                $sig[] = '• ' . Motivators::signalLabel($s) . $d;
-            }
+            $val[] = 'score ' . (int)$p['score'];
+            $lines[] = '*Value:* ' . implode(' · ', $val);
+        } else {
+            $lines[] = '_No property in Leads for this number (older SMS app campaign)._';
         }
-        $blocks = [
-            ['type' => 'header', 'text' => ['type' => 'plain_text', 'text' => mb_strimwidth('Reply · ' . ($p ? $p['address'] . ', ' . ucwords(strtolower((string)$p['municipality'])) : $fmt), 0, 150, '…')]],
-            ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => '> ' . mb_strimwidth(str_replace("\n", "\n> ", $text), 0, 2800, '…') . "\n_" . $fmt . ' · answered: ' . $which . ($campaign !== '' ? ' · ' . $campaign : '') . '_']],
-        ];
-        if ($fields) {
-            $blocks[] = ['type' => 'section', 'fields' => array_map(static fn($f) => ['type' => 'mrkdwn', 'text' => mb_strimwidth($f, 0, 1900, '…')], array_slice($fields, 0, 10))];
-        }
-        if (!empty($sig)) {
-            $blocks[] = ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => "*Why they're on our list*\n" . implode("\n", $sig)]];
-        } elseif (!$p) {
-            $blocks[] = ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => '_No property in Leads for this number (texted from an older SMS app campaign)._']];
-        }
+        $lines[] = '';
+        $lines[] = '*Latest reply:*';
+        $lines[] = '"' . mb_strimwidth($text, 0, 2500, '…') . '"';
+        $lines[] = '_Answered: ' . $which . ($campaign !== '' ? ' · ' . $campaign : '') . '_';
+        $blocks = [['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => implode("\n", $lines)]]];
         $buttons = [['type' => 'button', 'style' => 'primary', 'text' => ['type' => 'plain_text', 'text' => 'New Podio Seller'],
             'url' => $base . '/podio/new?phone=' . $phone . ($p ? '&pid=' . rawurlencode((string)$p['parcel_id']) : '')]];
         if ($p) {

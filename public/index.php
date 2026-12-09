@@ -1003,7 +1003,7 @@ switch (true) {
             exit;
         }
         $card = Sms::replyCard($phone, (string)$in['body'], (array)Db::one('SELECT * FROM sms_threads WHERE phone = ?', [$phone]));
-        echo json_encode(['posted' => true, 'title' => $card['blocks'][0]['text']['text'] ?? '', 'has_property' => count($card['blocks']) > 3]);
+        echo json_encode(['posted' => true, 'has_property' => str_contains((string)json_encode($card), 'Property:*')]);
         exit;
 
     case $path === '/admin/dm-usage.json':
