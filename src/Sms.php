@@ -407,7 +407,8 @@ final class Sms
         // the pause spreads the texts out: each run sends what fits before its deadline, best expected yield first
         $quota = min(500, $capLeft, $due);
         $y = SmsPlanner::storedYields();
-        $order = sprintf('CASE step WHEN 0 THEN %F WHEN 1 THEN %F WHEN 2 THEN %F ELSE %F END DESC', $y['new'], $y['fu1'], $y['fu2'], $y['fu3']);
+        // first texts (new contacts) always go before follow-ups, then follow-ups best yield first
+        $order = sprintf('step = 0 DESC, CASE step WHEN 0 THEN %F WHEN 1 THEN %F WHEN 2 THEN %F ELSE %F END DESC', $y['new'], $y['fu1'], $y['fu2'], $y['fu3']);
         $threads = Db::all("SELECT * FROM sms_threads WHERE state = 'active' AND next_at <= UTC_TIMESTAMP() ORDER BY $order, next_at, phone LIMIT " . (int)$quota);
         $sent = $follow = $stopped = $failed = 0;
         $note = '';
@@ -816,7 +817,8 @@ final class Sms
                 $skipped++;
                 continue;
             }
-            $step = count($out); // texts already sent: 1 -> the day 3 message is next
+            // texts already sent; past campaigns all got the same first text, so they continue at Follow-up 2 (the day 7 text) at least
+            $step = max(2, count($out));
             $first = self::bridgeUtc($out[0]['created_at'] ?? null) ?? $nowUtc->format('Y-m-d H:i:s');
             $last = self::bridgeUtc($out[count($out) - 1]['created_at'] ?? null) ?? $first;
             $anchor = $nowUtc->modify('-' . ($offsets[$step - 1] ?? 0) . ' days')->format('Y-m-d H:i:s');

@@ -214,7 +214,7 @@ check(($del['campaigns'] ?? 0) >= 1 && !Db::val("SELECT 1 FROM campaign_numbers 
 // ---------------------------------------------------------------- alerts, the planner
 check(Sms::alert('test alert', 'test') === 'test' && Sms::alert('test alert', 'test') === null && Sms::alerts()[0]['text'] === 'test alert', 'alerts: once a day per kind, kept for the page');
 
-// solve(): free texts first, best yield first; new traces only to close the gap, first into spare room, then in place of weaker texts
+// solve(): first texts first (traced, then new traces within the budget), then follow-ups best yield first; still short: traces in place of weaker texts
 $y = ['new' => 0.05, 'fu1' => 0.02, 'fu2' => 0.01, 'fu3' => 0.005];
 $due = ['new' => 0, 'fu1' => 50, 'fu2' => 0, 'fu3' => 0];
 $p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 1000);
@@ -222,8 +222,12 @@ check($p['trace_numbers'] === 70 && abs($p['expected'] - 5.0) < 0.001 && $p['all
     'solve: 30 traced + 20 traces in spare room, then 50 traces in place of follow-ups (5.0 leads): ' . json_encode($p));
 $p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 0);
 check($p['trace_numbers'] === 0 && abs($p['expected'] - 2.5) < 0.001 && $p['alloc']['due_fu1']['n'] === 50, 'solve without credits: free texts only (2.5 leads)');
-$p = SmsPlanner::solve(1, 100, $y, $due, 30, 0, 1000);
-check($p['trace_numbers'] === 0 && $p['alloc']['due_fu1']['n'] === 50, 'solve: goal met with free texts: no credits spent, every free text still sent');
+$p = SmsPlanner::solve(1, 100, $y, $due, 30, 0, 20);
+check($p['trace_numbers'] === 20 && $p['alloc']['traced']['n'] === 30 && $p['alloc']['due_fu1']['n'] === 50,
+    'solve: goal met anyway: new contacts still use the credits budget, follow-ups fill the rest: ' . json_encode($p));
+$p = SmsPlanner::solve(1, 60, $y, ['new' => 0, 'fu1' => 0, 'fu2' => 500, 'fu3' => 0], 30, 0, 20);
+check($p['alloc']['traced']['n'] === 30 && $p['trace_numbers'] === 20 && $p['alloc']['due_fu2']['n'] === 10,
+    'solve: follow-ups never crowd out first texts, even when plenty are due');
 // slow pauses so neither pace hits the daily cap, whatever the hour the tests run
 Db::setSetting('sms_gap_min', '100');
 Db::setSetting('sms_gap_max', '200');
@@ -287,10 +291,9 @@ foreach (Db::all("SELECT phone, state, result FROM sms_imports") as $r) {
     $imp[$r['phone']] = $r;
 }
 $t1 = Db::one("SELECT * FROM sms_threads WHERE phone = '3135559101'");
-check($t1 && (int)$t1['step'] === 1 && (int)$t1['imported'] === 1 && $t1['state'] === 'active' && $t1['address'] === '77 IMPORT ST'
-    && substr((string)$t1['first_sent_at'], 0, 10) === substr($ago14, 0, 10), 'never replied: continues with text 2 of 4, real first-text date kept: ' . $msg);
-check(abs(strtotime($t1['anchor_at'] . ' UTC') - (time() - 3 * 86400)) < 120, 'schedule anchored 3 days back, so day 7 comes 4 days after this follow-up');
-check(str_contains(Sms::render(1, $t1), 'again'), 'imported thread gets the day 3 message next');
+check($t1 && (int)$t1['step'] === 2 && (int)$t1['imported'] === 1 && $t1['state'] === 'active' && $t1['address'] === '77 IMPORT ST'
+    && substr((string)$t1['first_sent_at'], 0, 10) === substr($ago14, 0, 10), 'never replied: continues with Follow-up 2 (the day 7 text), real first-text date kept: ' . $msg);
+check(abs(strtotime($t1['anchor_at'] . ' UTC') - (time() - 7 * 86400)) < 120, 'schedule anchored 7 days back, so day 14 comes 7 days after this follow-up');
 check($imp['3135559102']['state'] === 'skipped' && $imp['3135559102']['result'] === 'replied in the SMS app' && !Db::val("SELECT 1 FROM sms_threads WHERE phone = '3135559102'"), 'replied in the SMS app: left out');
 check($imp['3135559103']['state'] === 'skipped' && $imp['3135559103']['result'] === 'no texts in the SMS app', 'no history in the SMS app: left out');
 $st = Db::all("SELECT phone, texts, reply_step FROM sms_imports WHERE phone IN ('3135559101', '3135559102') ORDER BY phone");

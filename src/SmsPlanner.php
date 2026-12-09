@@ -23,6 +23,9 @@ final class SmsPlanner
     public const PRIORS = ['new' => [1, 17], 'fu1' => [1, 40], 'fu2' => [1, 60], 'fu3' => [1, 80]];
 
     /** Average credits per traced lead and textable numbers per traced lead, before history (DealMachine: ~2 per match). */
+    /** Share of SMS-app replies that became Podio leads (Dec 1, 2026 campaign: 20 of 45). */
+    public const REPLY_LEAD = 0.45;
+
     private const PRIOR_CREDITS_PER_LEAD = 1.2;
     private const PRIOR_NUMBERS_PER_LEAD = 0.6;
 
@@ -61,18 +64,21 @@ final class SmsPlanner
             }
         }
         // the SMS app's history for past-campaign numbers (checked by Sms::processImports)
+        // Most past-campaign Podio leads were created outside Leads' Podio button (no podio_pushes row), so a reply in the
+        // SMS app counts as REPLY_LEAD of a lead (Dec 1, 2026: 45 replies -> 20 Podio leads); a Leads push counts as 1.
         $old = Db::all('SELECT i.texts, i.reply_step, (SELECT 1 FROM podio_pushes pp WHERE pp.phone = i.phone LIMIT 1) AS pushed
                         FROM sms_imports i WHERE i.texts IS NOT NULL AND i.texts > 0');
         foreach ($old as $r) {
             for ($s = 0; $s < min(4, (int)$r['texts']); $s++) {
                 $out[self::kind($s)]['texts_old']++;
             }
-            if ($r['pushed'] && $r['reply_step'] !== null) {
-                $out[self::kind((int)$r['reply_step'])]['leads_old']++;
+            if ($r['reply_step'] !== null) {
+                $out[self::kind((int)$r['reply_step'])]['leads_old'] += $r['pushed'] ? 1 : self::REPLY_LEAD;
             }
         }
         foreach ($out as $k => &$o) {
             [$pl, $pt] = self::PRIORS[$k];
+            $o['leads_old'] = round($o['leads_old'], 1);
             $o['leads'] = $o['leads_leads'] + $o['leads_old'];
             $o['texts'] = $o['texts_leads'] + $o['texts_old'];
             $o['yield'] = ($o['leads'] + $pl) / ($o['texts'] + $pt);
@@ -235,25 +241,32 @@ final class SmsPlanner
         foreach ($due as $k => $n) {
             $groups[] = ['key' => "due_$k", 'yield' => $y[$k], 'supply' => $n];
         }
-        $groups[] = ['key' => 'pending', 'yield' => $y['new'], 'supply' => $pendingNumbers];
-        $groups[] = ['key' => 'traced', 'yield' => $y['new'], 'supply' => $tracedNumbers];
+        // first texts (new contacts) always come first: follow-ups may be tired numbers, so they never crowd out new owners
+        $first = [['key' => 'pending', 'yield' => $y['new'], 'supply' => $pendingNumbers], ['key' => 'traced', 'yield' => $y['new'], 'supply' => $tracedNumbers]];
         usort($groups, static fn($a, $b) => $b['yield'] <=> $a['yield']);
         $left = $capacity;
         $alloc = [];
         $expected = 0.0;
-        foreach ($groups as $g) {
+        // new traces within today's credits budget are always used too (new contacts every day), ahead of follow-ups
+        $trace = 0;
+        foreach ([...$first, ['key' => 'trace'], ...$groups] as $g) {
+            if ($g['key'] === 'trace') {
+                $trace = max(0, min($left, $traceNumbersMax));
+                $left -= $trace;
+                $expected += $trace * $y['new'];
+                continue;
+            }
             $n = max(0, min($g['supply'], $left));
             $alloc[$g['key']] = ['n' => $n, 'yield' => $g['yield'], 'supply' => $g['supply']];
             $left -= $n;
             $expected += $n * $g['yield'];
         }
-        // close the gap with new traces: into spare capacity first, then in place of texts that yield less
-        $trace = 0;
+        // still short: new traces in place of texts that yield less (when the budget allows more than fit)
         $low = array_values(array_filter(array_keys($alloc), static fn($k) => $alloc[$k]['yield'] < $y['new'] && $alloc[$k]['n'] > 0));
         usort($low, static fn($a, $b) => $alloc[$a]['yield'] <=> $alloc[$b]['yield']);
         while ($expected < $goalLeft && $trace < $traceNumbersMax) {
             if ($left > 0) {
-                $take = (int)min($left, $traceNumbersMax - $trace, (int)ceil(($goalLeft - $expected) / $y['new']));
+                $take = (int)min($left, $traceNumbersMax - $trace);
                 $left -= $take;
                 $trace += $take;
                 $expected += $take * $y['new'];

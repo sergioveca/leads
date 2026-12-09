@@ -56,7 +56,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
           $planned = $k === 'new' ? (int)($al['due_new']['n'] ?? 0) + (int)($al['traced']['n'] ?? 0) + (int)($al['pending']['n'] ?? 0) + (int)($al['trace']['n'] ?? 0) : (int)($al["due_$k"]['n'] ?? 0); ?>
       <tr><td><?= $lab ?></td><td><?= number_format((int)($pd['sent'][$k] ?? 0)) ?></td><td><?= number_format($planned) ?></td>
         <td><?= number_format(100 * (float)($yl[$k]['yield'] ?? 0), 2) ?></td>
-        <td class="mute"><?= number_format((int)($yl[$k]['texts'] ?? 0)) ?> texts, <?= number_format((int)($yl[$k]['leads'] ?? 0)) ?> leads</td></tr>
+        <td class="mute"><?= number_format((int)($yl[$k]['texts'] ?? 0)) ?> texts, <?= number_format((float)($yl[$k]['leads'] ?? 0)) ?> leads</td></tr>
       <?php endforeach; ?>
     </table>
     <p class="mute small">First texts planned: <?= number_format((int)($al['due_new']['n'] ?? 0)) ?> queued · <?= number_format((int)($al['traced']['n'] ?? 0)) ?> from leads already traced
