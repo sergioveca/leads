@@ -410,8 +410,12 @@ final class Sms
         // first texts (new contacts) always go before follow-ups, then follow-ups best yield first
         $order = sprintf('step = 0 DESC, CASE step WHEN 0 THEN %F WHEN 1 THEN %F WHEN 2 THEN %F ELSE %F END DESC', $y['new'], $y['fu1'], $y['fu2'], $y['fu3']);
         $threads = Db::all("SELECT * FROM sms_threads WHERE state = 'active' AND next_at <= UTC_TIMESTAMP() ORDER BY $order, next_at, phone LIMIT " . (int)$quota);
-        $sent = $follow = $stopped = $failed = 0;
+        $sent = $follow = $stopped = $failed = $failStreak = 0;
         $note = '';
+        $pausedUntil = (int)(Db::setting('sms_fail_pause_until') ?: 0);
+        if ($pausedUntil > time()) {
+            return 'paused after failures in a row until ' . self::now()->setTimestamp($pausedUntil)->format('g:i a') . ' (Telnyx problem?)';
+        }
         foreach ($threads as $t) {
             if (microtime(true) > $deadline) {
                 break;
@@ -446,8 +450,19 @@ final class Sms
             try {
                 $res = Telnyx::send($t['phone'], $text);
             } catch (TelnyxError $e) {
-                if ($e->status === 429 || $e->status >= 500 || $e->status === 0 || $e->telnyxCode === 'config') {
+                // account-level problems (rate limit, outage, bad key, no balance) are not the number's fault: keep it queued
+                if ($e->status === 429 || $e->status >= 500 || $e->status === 0 || $e->status === 401 || $e->status === 402 || $e->telnyxCode === 'config') {
                     $note = ' · paused this run: ' . $e->getMessage();
+                    if (in_array($e->status, [401, 402], true)) {
+                        self::alert('SMS paused: Telnyx refused the account (' . $e->status . ' ' . mb_substr($e->getMessage(), 0, 120) . '). Texts stay queued; check the Telnyx key and balance.', 'telnyx_account');
+                    }
+                    break;
+                }
+                // circuit breaker: 5 failures in a row looks like an account or carrier problem, not 5 bad numbers
+                if (++$failStreak >= 5) {
+                    $note = ' · paused this run after 5 failures in a row: ' . $e->getMessage();
+                    self::alert('SMS paused a run: 5 texts in a row failed (last: ' . mb_substr($e->telnyxCode . ' ' . $e->getMessage(), 0, 120) . '). Check Telnyx; the rest stay queued.', 'fail_streak');
+                    Db::setSetting('sms_fail_pause_until', (string)(time() + 900)); // 15 min, then it tries again
                     break;
                 }
                 Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, from_number, error, campaign_id, created_at) VALUES (?, 'outbound', ?, ?, 'error', ?, ?, ?, UTC_TIMESTAMP())",
@@ -472,6 +487,7 @@ final class Sms
             Db::run("UPDATE sms_threads SET step = ?, state = ?, next_at = ?, first_sent_at = COALESCE(first_sent_at, UTC_TIMESTAMP()), last_out_at = UTC_TIMESTAMP()
                      WHERE phone = ?", [$nextStep, $next === null ? 'done' : 'active', $next, $t['phone']]);
             $sent++;
+            $failStreak = 0;
             $follow += $step > 0 ? 1 : 0;
             if (Telnyx::$fake === null) {
                 if ($gapMax > 0) {

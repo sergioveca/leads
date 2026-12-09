@@ -105,6 +105,22 @@ check(Db::val("SELECT state FROM sms_threads WHERE phone = '3135559003'") === 'f
     && Db::val("SELECT status FROM sms_messages WHERE phone = '3135559003'") === 'error', 'send error 40310 (not a mobile): thread failed, never retried');
 check(Sms::dispatch(microtime(true) + 5) === 'nothing due', 'nothing due right after');
 
+// circuit breaker: every send fails -> 4 marked failed, then the run pauses 15 min and the rest stay queued
+$okFake = Telnyx::$fake;
+Telnyx::$fake = static fn(array $p): array => ['status' => 422, 'body' => json_encode(['errors' => [['code' => '40001', 'title' => 'Not routable']]])];
+foreach (range(1, 6) as $i) {
+    Db::run("INSERT INTO sms_threads (phone, workspace_id, campaign_id, parcel_id, step, state, next_at, created_at) VALUES (?, 1, ?, 'S-1.', 0, 'active', UTC_TIMESTAMP() - INTERVAL 1 MINUTE, UTC_TIMESTAMP())",
+        ['31355592' . str_pad((string)$i, 2, '0', STR_PAD_LEFT), $cid]);
+}
+$out = Sms::dispatch(microtime(true) + 20);
+$active = (int)Db::val("SELECT COUNT(*) FROM sms_threads WHERE phone LIKE '31355592%' AND state = 'active'");
+check(str_contains($out, '5 failures in a row') && $active === 2 && (int)Db::setting('sms_fail_pause_until') > time(), "breaker: 5 failures in a row pause sending, 2 left queued ($active): $out");
+check(str_starts_with(Sms::dispatch(microtime(true) + 5), 'paused after failures'), 'breaker: next run waits out the pause');
+Db::setSetting('sms_fail_pause_until', '0');
+Db::run("DELETE FROM sms_threads WHERE phone LIKE '31355592%'");
+Db::run("DELETE FROM sms_messages WHERE phone LIKE '31355592%'");
+Telnyx::$fake = $okFake;
+
 Db::setSetting('sms_daily_cap', (string)Sms::sentToday());
 Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559001'");
 check(Sms::dispatch(microtime(true) + 5) === 'daily cap reached', 'daily cap stops sending');
