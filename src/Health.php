@@ -4,24 +4,31 @@ declare(strict_types=1);
 namespace Leads;
 
 /**
- * The 7:30 a.m. system check, posted to Slack (4Return Core Alerts) by Leads itself every day: it runs on the server,
- * ticked by GitHub, so nothing depends on a PC. If the post doesn't arrive, the jobs aren't running (the GitHub
- * watchdog then fails and GitHub emails the owner).
+ * A one-off 7:30 a.m. system check, posted to Slack (4Return Core Alerts) by Leads itself on the day set in
+ * health_check_day: it runs on the server, ticked by GitHub, so nothing depends on a PC. /admin/health.json shows it
+ * any time. If jobs stop, the GitHub watchdog fails and GitHub emails the owner.
  */
 final class Health
 {
     public const HOUR = 7;
     public const MINUTE = 30;
 
-    /** Cron step: once a day from 7:30 Detroit. */
+    /**
+     * Cron step: posts the check once, at 7:30 Detroit on the day in setting health_check_day (set by a migration or
+     * by hand when a one-off check is wanted), then clears it. No daily post.
+     */
     public static function morningTick(): string
     {
         $now = Sms::now();
         $today = $now->format('Y-m-d');
-        if ((int)$now->format('G') * 60 + (int)$now->format('i') < self::HOUR * 60 + self::MINUTE || Db::setting('health_said') === $today) {
-            return 'not yet';
+        $day = (string)Db::setting('health_check_day', '');
+        if ($day === '' || $day > $today) {
+            return 'no check scheduled';
         }
-        Db::setSetting('health_said', $today);
+        if ($day === $today && (int)$now->format('G') * 60 + (int)$now->format('i') < self::HOUR * 60 + self::MINUTE) {
+            return 'check at 7:30';
+        }
+        Db::setSetting('health_check_day', '');
         [$ok, $text] = self::report();
         Sms::alert($text, null, $ok ? ':white_check_mark: ' : ':warning: ');
         return $ok ? 'all OK' : 'problems reported';
@@ -109,7 +116,7 @@ final class Health
         foreach ($rows as [$good, $what, $detail]) {
             $lines[] = ($good ? '• ' : ':x: ') . "*$what:* $detail";
         }
-        $lines[] = '_Backups: Plesk, daily 3:30 a.m. to Google Drive. No check at 7:30 = jobs are down (GitHub emails the watchdog failure)._';
+        $lines[] = '_Backups: Plesk, daily 3:30 a.m. to Google Drive. If jobs stop, the GitHub watchdog emails you._';
         return [$ok, implode("\n", $lines)];
     }
 }
