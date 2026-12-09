@@ -27,13 +27,13 @@ final class Telnyx
         if ($k === '') {
             return 'TELNYX_API_KEY is empty in the server .env.';
         }
-        if (preg_match('/^bearers/i', $k)) {
+        if (preg_match('/^bearer\s/i', $k)) {
             return 'TELNYX_API_KEY starts with "Bearer": put only the key itself (KEY…) after the = sign.';
         }
-        if (preg_match('/s/', $k)) {
+        if (preg_match('/\s/', $k)) {
             return 'TELNYX_API_KEY contains a space or line break: paste the key again on one line.';
         }
-        if (preg_match('/[^!-~]/', $k)) {
+        if (preg_match('/[^\x21-\x7E]/', $k)) {
             return 'TELNYX_API_KEY contains an invisible or non-ASCII character: type the line again or paste the key as plain text.';
         }
         if (!str_starts_with($k, 'KEY')) {
