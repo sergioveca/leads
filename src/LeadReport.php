@@ -55,14 +55,57 @@ final class LeadReport
     }
 
     /**
-     * The week's leads from Podio, oldest first.
+     * The week's leads from Podio, oldest first. Leads already billed on an earlier invoice carry 'billed' (its number).
      *
-     * @return array<int, array{podio:int, item_id:int, added:string, seller:string, address:string, status:string, link:string, phone:string}>
+     * @return array<int, array{podio:int, item_id:int, added:string, seller:string, address:string, status:string, link:string, phone:string, billed:?string}>
      */
     public static function fromPodio(string $week): array
     {
-        $end = (new \DateTimeImmutable($week))->modify('+6 days')->format('Y-m-d');
-        [$a, $b] = Costs::utcRange($week, $end);
+        $rows = self::fromRange($week, (new \DateTimeImmutable($week))->modify('+6 days')->format('Y-m-d'));
+        $billed = [];
+        if ($rows) {
+            $ids = array_map(static fn($r) => (int)$r['item_id'], $rows);
+            foreach (Db::all('SELECT item_id, invoice, week_start FROM billed_leads WHERE item_id IN (' . implode(',', $ids) . ')') as $b) {
+                if ((string)$b['week_start'] !== $week) {
+                    $billed[(int)$b['item_id']] = (string)($b['invoice'] ?: 'an earlier invoice');
+                }
+            }
+        }
+        foreach ($rows as &$r) {
+            $r['billed'] = $billed[(int)$r['item_id']] ?? null;
+        }
+        unset($r);
+        return $rows;
+    }
+
+    /**
+     * Records the leads of a past invoice as billed (read from Podio: the same rules as the weekly report), so weekly
+     * reports never bill them again. Returns the leads recorded.
+     */
+    public static function recordInvoice(string $from, string $to, string $invoice): array
+    {
+        $rows = self::fromRange($from, $to);
+        foreach ($rows as $r) {
+            Db::run('INSERT INTO billed_leads (item_id, podio_no, invoice, week_start, added_at, seller, address, created_at) VALUES (?, ?, ?, NULL, ?, ?, ?, UTC_TIMESTAMP())
+                     ON DUPLICATE KEY UPDATE invoice = VALUES(invoice), week_start = NULL',
+                [(int)$r['item_id'], (int)$r['podio'], mb_substr(trim($invoice), 0, 40), $r['added'], mb_substr($r['seller'], 0, 190), mb_substr($r['address'], 0, 190)]);
+        }
+        return $rows;
+    }
+
+    /** Invoices recorded as billed, newest first: invoice, leads, first and last lead date. */
+    public static function invoices(): array
+    {
+        return Db::all('SELECT invoice, COUNT(*) AS leads, MIN(added_at) AS first_at, MAX(added_at) AS last_at, MAX(created_at) AS recorded_at
+                        FROM billed_leads GROUP BY invoice ORDER BY MAX(added_at) DESC');
+    }
+
+    /**
+     * Seller Leads added by 4Return in Podio, created between two Detroit dates (inclusive), oldest first.
+     */
+    public static function fromRange(string $from, string $to): array
+    {
+        [$a, $b] = Costs::utcRange($from, $to);
         if (self::$fake !== null) {
             $items = (self::$fake)($a, $b);
         } else {
@@ -152,12 +195,20 @@ final class LeadReport
                  ON DUPLICATE KEY UPDATE invoice = VALUES(invoice), rate = VALUES(rate), leads = VALUES(leads), total = VALUES(total), `rows` = VALUES(`rows`),
                    created_by = VALUES(created_by), created_at = UTC_TIMESTAMP()',
             [$week, mb_substr(trim($invoice), 0, 40) ?: null, $rate, count($rows), count($rows) * $rate, json_encode(array_values($rows)), $userId]);
+        // these leads are billed: later weekly reports show them as billed and leave them unticked
+        Db::run('DELETE FROM billed_leads WHERE week_start = ?', [$week]);
+        foreach ($rows as $r) {
+            Db::run('INSERT INTO billed_leads (item_id, podio_no, invoice, week_start, added_at, seller, address, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
+                     ON DUPLICATE KEY UPDATE invoice = VALUES(invoice), week_start = VALUES(week_start)',
+                [(int)$r['item_id'], (int)$r['podio'], mb_substr(trim($invoice), 0, 40) ?: null, $week, $r['added'], mb_substr((string)$r['seller'], 0, 190), mb_substr((string)$r['address'], 0, 190)]);
+        }
         return self::frozen($week);
     }
 
     public static function unfreeze(string $week): void
     {
         Db::run('DELETE FROM lead_reports WHERE workspace_id = 1 AND week_start = ?', [$week]);
+        Db::run('DELETE FROM billed_leads WHERE week_start = ?', [$week]);
     }
 
     /** "Nov 25: 10 · Dec 1: 21" */

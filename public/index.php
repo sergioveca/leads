@@ -551,7 +551,7 @@ switch (true) {
         }
         View::render('reports', [
             'periods' => $periods, 'period' => $period, 'from' => $from, 'to' => $to, 'sum' => \Leads\Costs::summary($from, $to),
-            'costs' => \Leads\Costs::all(), 'weeks' => \Leads\LeadReport::weeks(),
+            'costs' => \Leads\Costs::all(), 'weeks' => \Leads\LeadReport::weeks(), 'invoices' => \Leads\LeadReport::invoices(),
             'prices' => array_combine(array_keys(\Leads\Costs::DEFAULTS), array_map([\Leads\Costs::class, 'setting'], array_keys(\Leads\Costs::DEFAULTS))),
         ], 'Reports');
         break;
@@ -611,6 +611,24 @@ switch (true) {
             View::flash('Podio could not be read: ' . $e->getMessage(), 'err');
         }
         View::redirect('/reports/leads?week=' . $week);
+
+    case $path === '/reports/invoice/record' && $method === 'POST':
+        Auth::require(true);
+        $from = (string)($_POST['from'] ?? '');
+        $to = (string)($_POST['to'] ?? '');
+        $inv = trim((string)($_POST['invoice'] ?? ''));
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) || $from > $to || $inv === '') {
+            View::flash('An invoice number and a valid date range are needed.', 'err');
+            View::redirect('/reports');
+        }
+        try {
+            $rows = \Leads\LeadReport::recordInvoice($from, $to, $inv);
+            Auth::audit('invoice_record', "$inv: " . count($rows) . " leads, $from to $to");
+            View::flash("$inv recorded: " . count($rows) . " leads added $from – $to (Podio #" . implode(', #', array_map(static fn($r) => $r['podio'], $rows)) . ').');
+        } catch (\Throwable $e) {
+            View::flash('Podio could not be read: ' . $e->getMessage(), 'err');
+        }
+        View::redirect('/reports');
 
     case $path === '/reports/leads/unfreeze' && $method === 'POST':
         Auth::require(true);

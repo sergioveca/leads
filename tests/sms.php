@@ -338,10 +338,15 @@ check(count($rows) === 3 && $rows[1]['seller'] === 'Ann Seller' && $rows[1]['sta
     && $rows[0]['podio'] === 6600, 'lead report: the Detroit Monday-Sunday week, seller, address and status from Podio');
 $f = \Leads\LeadReport::freeze('2026-12-07', array_slice($rows, 0, 2), 'INV-000002', null);
 check((int)$f['leads'] === 2 && (float)$f['total'] === 24.0 && $f['invoice'] === 'INV-000002' && count($f['rows']) === 2, 'freeze: the ticked leads, $12 each, with the invoice number');
+$rec = \Leads\LeadReport::recordInvoice('2026-12-01', '2026-12-07', 'INV-000001');
+$again = \Leads\LeadReport::fromPodio('2026-12-07');
+check(count($rec) === 1 && $rec[0]['podio'] === 6600 && $again[0]['billed'] === 'INV-000001' && $again[1]['billed'] === null
+    && \Leads\LeadReport::invoices()[0]['invoice'] === 'INV-000001', 'past invoice recorded from Podio: its lead shows as already billed in the weekly report');
 \Leads\LeadReport::$fake = static fn() => [];
 check(count(\Leads\LeadReport::frozen('2026-12-07')['rows']) === 2, 'a frozen week does not change when Podio does');
 \Leads\LeadReport::unfreeze('2026-12-07');
-check(\Leads\LeadReport::frozen('2026-12-07') === null, 'unfreeze');
+check(\Leads\LeadReport::frozen('2026-12-07') === null && (int)Db::val('SELECT COUNT(*) FROM billed_leads') === 1, 'unfreeze: the week is open again, the past invoice stays recorded');
+Db::run('DELETE FROM billed_leads');
 \Leads\LeadReport::$fake = null;
 
 // ---------------------------------------------------------------- clean up (tests/smoke.php runs next on the same database)

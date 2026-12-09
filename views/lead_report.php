@@ -69,13 +69,13 @@ $period = date('M j', strtotime($week)) . ' – ' . date('M j, Y', strtotime($en
     <tbody>
     <?php foreach ($rows as $i => $r): ?>
     <tr>
-      <?php if (!$frozen): ?><td class="noprint"><input type="checkbox" name="keep[]" value="<?= (int)$r['item_id'] ?>" checked></td><?php endif; ?>
+      <?php if (!$frozen): ?><td class="noprint"><input type="checkbox" name="keep[]" value="<?= (int)$r['item_id'] ?>"<?= empty($r['billed']) ? ' checked' : '' ?>></td><?php endif; ?>
       <td class="n"><?= $i + 1 ?></td>
       <td><?= $r['link'] ? '<a href="' . e($r['link']) . '" style="color:inherit">' . (int)$r['podio'] . '</a>' : (int)$r['podio'] ?></td>
       <td class="n" style="white-space:nowrap"><?= e(date('M j', strtotime($r['added']))) ?></td>
       <td><?= e($r['seller']) ?></td>
       <td><?= e(preg_replace('/,\s*(MI|Michigan)\b\s*/i', ' ', preg_replace('/,\s*(USA|United States)$/i', '', (string)$r['address']))) ?></td>
-      <td><?= e($r['status']) ?></td>
+      <td><?= e($r['status']) ?><?= !empty($r['billed']) && !$frozen ? '<div class="noprint err" style="font-size:11px">Already billed on ' . e($r['billed']) . '</div>' : '' ?></td>
       <td class="r">$<?= number_format($rate, 2) ?></td>
     </tr>
     <?php endforeach; ?>
@@ -104,6 +104,7 @@ $period = date('M j', strtotime($week)) . ' – ' . date('M j, Y', strtotime($en
     document.querySelectorAll('[data-total]').forEach(el => el.textContent = money(n * rate));
   }
   boxes.forEach(b => b.addEventListener('change', update));
+  update();
 })();
 </script>
 </body>

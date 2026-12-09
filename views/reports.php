@@ -1,5 +1,5 @@
 <?php
-/** @var array $periods @var string $period @var string $from @var string $to @var array $sum @var array $costs @var array $weeks @var array $prices */
+/** @var array $periods @var string $period @var string $from @var string $to @var array $sum @var array $costs @var array $weeks @var array $prices @var array $invoices */
 $usd = static fn(float $v, int $dec = 2): string => ($v < 0 ? '−$' : '$') . number_format(abs($v), $dec);
 $cols = array_merge(array_values($sum['clients']), [$sum['shared'], $sum['total']]);
 ?>
@@ -22,6 +22,24 @@ $cols = array_merge(array_values($sum['clients']), [$sum['shared'], $sum['total'
     </tr>
     <?php endforeach; ?>
   </table>
+  <h2>Billed invoices</h2>
+  <p class="mute small">Leads already billed are marked in the weekly report and left unticked, so nothing is billed twice. Freezing a week records its
+    leads here; an invoice made before Leads had this tab can be recorded from Podio below.</p>
+  <?php if ($invoices): ?>
+  <table class="small">
+    <tr><th>Invoice</th><th class="right">Leads</th><th>Leads added</th><th>Recorded</th></tr>
+    <?php foreach ($invoices as $iv): ?>
+    <tr><td><?= e($iv['invoice'] ?: '(no number)') ?></td><td class="right"><?= number_format((int)$iv['leads']) ?></td>
+      <td><?= e(date('M j', strtotime($iv['first_at']))) ?> – <?= e(date('M j, Y', strtotime($iv['last_at']))) ?></td><td class="mute"><?= e(when($iv['recorded_at'], 'M j, Y')) ?></td></tr>
+    <?php endforeach; ?>
+  </table>
+  <?php endif; ?>
+  <form method="post" action="/reports/invoice/record" class="filters" style="margin-top:8px" onsubmit="return confirm('Read these dates from Podio and record every 4Return lead in them as billed on this invoice?')">
+    <?= csrf_field() ?>
+    <label>Invoice #<input type="text" name="invoice" placeholder="INV-000001" required style="width:120px"></label>
+    <label>Leads added from<input type="date" name="from" required></label><label>to<input type="date" name="to" required></label>
+    <button class="secondary">Record past invoice from Podio</button>
+  </form>
 </div>
 
 <div class="card">

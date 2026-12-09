@@ -31,3 +31,10 @@ Per client (Home Detroit, Kortwin), shared, and total, for this week, last week,
 - **Revenue:** Home Detroit = leads pushed to Podio from Leads × rate (the weekly report is the billing truth: it also
   counts leads typed into Podio); Kortwin = campaigns sent × "$ per campaign".
 - **Profit** = revenue − costs. Shared costs only count in the total column.
+
+## Billed leads (v1.17.2)
+
+`billed_leads` keeps every Home Detroit lead already billed, so nothing is billed twice. Freezing a week records its
+leads; **Record past invoice from Podio** (Reports tab) records an invoice made before this tab existed, by date
+range (INV-000001: Nov 25 – Dec 7, 2026, 57 leads). Weekly reports mark those leads "Already billed on …" and leave
+them unticked. Unfreezing a week removes only that week's records.
