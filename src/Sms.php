@@ -345,7 +345,9 @@ final class Sms
             }
             Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, telnyx_id, from_number, campaign_id, created_at) VALUES (?, 'outbound', ?, ?, 'sent', ?, ?, ?, UTC_TIMESTAMP())",
                 [$t['phone'], $text, $step, $res['id'], Telnyx::from(), $t['campaign_id']]);
-            $first = $t['first_sent_at'] ? new \DateTimeImmutable($t['first_sent_at'], new \DateTimeZone('UTC')) : new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+            // imported threads (texted by the SMS app first) count from anchor_at, so their remaining follow-ups keep the spacing
+            $anchor = ($t['anchor_at'] ?? null) ?: $t['first_sent_at'];
+            $first = $anchor ? new \DateTimeImmutable($anchor, new \DateTimeZone('UTC')) : new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
             $offsets = array_map('intval', array_filter(explode(',', self::setting('sms_followup_days'))));
             $nextStep = $step + 1;
             $next = isset($offsets[$nextStep - 1]) && $nextStep <= 3
@@ -526,6 +528,172 @@ final class Sms
         return "forwarded $ok of " . count($rows) . ' waiting';
     }
 
+    // ------------------------------------------------------------------ follow-ups for numbers the SMS app texted
+
+    /** Tests replace the bridge call: fn(string $phone10): ?array (the SMS app's messages; null = not reachable). */
+    public static $bridgeFake = null;
+
+    private const BRIDGE_INBOUND = ['inbound', 'in', 'incoming', 'received'];
+    private const BRIDGE_FAILED = ['failed', 'delivery_failed', 'sending_failed', 'undelivered', 'error', 'rejected'];
+
+    /** Home Detroit's sent CSV campaigns (texted by the SMS app) and where their numbers stand. */
+    public static function pastCampaigns(): array
+    {
+        return Db::all(
+            "SELECT c.id, c.name, c.sent_at, c.created_at, COUNT(DISTINCT cn.phone) AS numbers,
+                    COUNT(DISTINCT CASE WHEN i.phone IS NULL AND t.phone IS NULL THEN cn.phone END) AS available,
+                    COUNT(DISTINCT CASE WHEN i.state = 'pending' THEN i.phone END) AS checking,
+                    COUNT(DISTINCT CASE WHEN i.state = 'queued' THEN i.phone END) AS queued,
+                    COUNT(DISTINCT CASE WHEN i.state = 'skipped' THEN i.phone END) AS skipped
+             FROM campaigns c JOIN campaign_numbers cn ON cn.campaign_id = c.id
+             LEFT JOIN sms_imports i ON i.phone = cn.phone
+             LEFT JOIN sms_threads t ON t.phone = cn.phone
+             WHERE c.workspace_id = 1 AND c.status = 'sent' AND c.sms_mode = 'csv'
+             GROUP BY c.id, c.name, c.sent_at, c.created_at ORDER BY c.created_at DESC"
+        );
+    }
+
+    /** Why imported numbers were left out, most common first. */
+    public static function importSkips(): array
+    {
+        return Db::all("SELECT result, COUNT(*) AS n FROM sms_imports WHERE state = 'skipped' GROUP BY result ORDER BY n DESC");
+    }
+
+    /**
+     * Puts the numbers of these campaigns in the check queue. The cron then asks the SMS app (read-only bridge) about
+     * each one and queues only those who never replied, for the next text of the sequence.
+     */
+    public static function importCampaigns(array $ids): int
+    {
+        $ids = array_values(array_filter(array_map('intval', $ids)));
+        if (!$ids) {
+            return 0;
+        }
+        $in = implode(',', $ids);
+        return Db::run(
+            "INSERT IGNORE INTO sms_imports (phone, campaign_id, parcel_id, state, created_at)
+             SELECT cn.phone, MIN(cn.campaign_id), MIN(cn.parcel_id), 'pending', UTC_TIMESTAMP()
+             FROM campaign_numbers cn JOIN campaigns c ON c.id = cn.campaign_id
+             WHERE c.id IN ($in) AND c.workspace_id = 1 AND c.status = 'sent' AND c.sms_mode = 'csv'
+               AND NOT EXISTS (SELECT 1 FROM sms_threads t WHERE t.phone = cn.phone)
+             GROUP BY cn.phone"
+        )->rowCount();
+    }
+
+    /** The SMS app's messages with this number (read-only bridge), [] if it has none, null if it can't be asked. */
+    public static function bridgeMessages(string $phone10): ?array
+    {
+        if (self::$bridgeFake !== null) {
+            return (self::$bridgeFake)($phone10);
+        }
+        $token = (string)Env::get('SMS_HISTORY_BRIDGE_TOKEN', '');
+        if ($token === '') {
+            return null;
+        }
+        try {
+            $r = Http::request('GET', rtrim((string)Env::get('SMS_APP_URL', 'https://sms.4-return.com'), '/') . '/api/bridge/conversations/'
+                . rawurlencode('+1' . $phone10) . '/messages', ['Accept: application/json', 'x-4return-bridge-token: ' . $token], null, 15);
+        } catch (\Throwable $e) {
+            Log::error('SMS bridge (follow-up import): ' . $e->getMessage());
+            return null;
+        }
+        if ($r['status'] === 404) {
+            return [];
+        }
+        $data = json_decode((string)$r['body'], true);
+        return $r['status'] === 200 && is_array($data['messages'] ?? null) ? $data['messages'] : null;
+    }
+
+    /**
+     * Cron: checks queued numbers against the SMS app. Replied, failed, opted out, DNC, in Podio, dead/delivered lead,
+     * or already 4 texts: skipped. Otherwise a Leads thread continues the sequence where the SMS app left off
+     * (1 text so far -> the day 3 message next), due at the next sending slot; the rest keep their spacing.
+     */
+    public static function processImports(float $deadline): string
+    {
+        $rows = Db::all("SELECT * FROM sms_imports WHERE state = 'pending' AND tries < 5 ORDER BY created_at, phone LIMIT 400");
+        if (!$rows) {
+            return 'nothing to check';
+        }
+        $offsets = array_map('intval', array_filter(explode(',', self::setting('sms_followup_days'))));
+        $nowUtc = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        $due = self::utc(self::nextSlot(self::now()));
+        $queued = $skipped = 0;
+        $note = '';
+        foreach ($rows as $r) {
+            if (microtime(true) > $deadline) {
+                break;
+            }
+            $phone = $r['phone'];
+            $why = Db::val('SELECT 1 FROM sms_threads WHERE phone = ?', [$phone]) ? 'already in a Leads sequence'
+                : self::blocker(['phone' => $phone, 'parcel_id' => $r['parcel_id']]);
+            $out = [];
+            if ($why === null) {
+                $msgs = self::bridgeMessages($phone);
+                if ($msgs === null) {
+                    Db::run("UPDATE sms_imports SET tries = tries + 1, checked_at = UTC_TIMESTAMP(), result = 'SMS app not reachable' WHERE phone = ?", [$phone]);
+                    $note = ' · SMS app not reachable, will retry';
+                    break;
+                }
+                $in = array_filter($msgs, static fn($m) => in_array(strtolower((string)($m['direction'] ?? '')), self::BRIDGE_INBOUND, true));
+                $out = array_values(array_filter($msgs, static fn($m) => !in_array(strtolower((string)($m['direction'] ?? '')), self::BRIDGE_INBOUND, true)));
+                usort($out, static fn($a, $b) => strcmp((string)($a['created_at'] ?? ''), (string)($b['created_at'] ?? '')));
+                if ($in) {
+                    $why = 'replied in the SMS app';
+                } elseif (!$out) {
+                    $why = 'no texts in the SMS app';
+                } elseif (in_array(strtolower((string)($out[count($out) - 1]['status'] ?? '')), self::BRIDGE_FAILED, true)) {
+                    $why = 'last text not delivered';
+                } elseif (count($out) > 3) {
+                    $why = 'already got 4 texts';
+                }
+            } elseif (in_array($why, ['opt_out', 'dnc', 'podio', 'reply', 'delivered', 'lead_dead', 'lead_closed'], true)) {
+                $why = match ($why) {
+                    'opt_out' => 'opted out', 'dnc' => 'DNC', 'podio' => 'in Podio', 'reply' => 'replied',
+                    'delivered' => 'lead delivered to the client', default => str_replace('lead_', 'lead ', $why),
+                };
+            }
+            if ($why !== null) {
+                Db::run("UPDATE sms_imports SET state = 'skipped', result = ?, tries = tries + 1, checked_at = UTC_TIMESTAMP() WHERE phone = ?", [$why, $phone]);
+                $skipped++;
+                continue;
+            }
+            $step = count($out); // texts already sent: 1 -> the day 3 message is next
+            $first = self::bridgeUtc($out[0]['created_at'] ?? null) ?? $nowUtc->format('Y-m-d H:i:s');
+            $last = self::bridgeUtc($out[count($out) - 1]['created_at'] ?? null) ?? $first;
+            $anchor = $nowUtc->modify('-' . ($offsets[$step - 1] ?? 0) . ' days')->format('Y-m-d H:i:s');
+            $info = Db::one(
+                'SELECT p.address, (SELECT c.first_name FROM contacts c JOIN phones ph ON ph.contact_id = c.id
+                                    WHERE ph.number = ? AND c.parcel_id = p.parcel_id ORDER BY c.id LIMIT 1) AS first_name
+                 FROM properties p WHERE p.parcel_id = ?',
+                [$phone, $r['parcel_id']]
+            ) ?? ['address' => null, 'first_name' => null];
+            Db::run(
+                "INSERT IGNORE INTO sms_threads (phone, workspace_id, campaign_id, parcel_id, first_name, address, step, state, next_at, first_sent_at, anchor_at, imported, last_out_at, created_at)
+                 VALUES (?, 1, ?, ?, ?, ?, ?, 'active', ?, ?, ?, 1, ?, UTC_TIMESTAMP())",
+                [$phone, $r['campaign_id'], $r['parcel_id'], mb_substr((string)($info['first_name'] ?? ''), 0, 80), mb_substr((string)($info['address'] ?? ''), 0, 190),
+                    $step, $due, $first, $anchor, $last]
+            );
+            Db::run("UPDATE sms_imports SET state = 'queued', result = ?, tries = tries + 1, checked_at = UTC_TIMESTAMP() WHERE phone = ?",
+                ['text ' . ($step + 1) . ' of 4 next', $phone]);
+            $queued++;
+        }
+        return "checked " . ($queued + $skipped) . ": $queued queued for follow-up, $skipped skipped" . $note;
+    }
+
+    /** A bridge timestamp (ISO 8601 or "Y-m-d H:i:s", UTC) as UTC "Y-m-d H:i:s". */
+    private static function bridgeUtc(mixed $v): ?string
+    {
+        if (!is_string($v) || trim($v) === '') {
+            return null;
+        }
+        try {
+            return (new \DateTimeImmutable($v, new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     // ------------------------------------------------------------------ inbox
 
     public static function threads(string $filter = 'replies', int $limit = 100): array
@@ -571,7 +739,7 @@ final class Sms
     {
         $new = (int)Db::val("SELECT COUNT(*) FROM sms_messages WHERE direction = 'outbound' AND step = 0 AND status <> 'error' AND created_at > UTC_TIMESTAMP() - INTERVAL 21 DAY");
         $leads = (int)Db::val("SELECT COUNT(DISTINCT pp.phone) FROM podio_pushes pp JOIN sms_threads t ON t.phone = pp.phone
-                               WHERE t.first_sent_at > UTC_TIMESTAMP() - INTERVAL 21 DAY");
+                               WHERE t.imported = 0 AND t.first_sent_at > UTC_TIMESTAMP() - INTERVAL 21 DAY");
         $rate = ($leads + 1) / ($new + 17);
         $need = (int)ceil((int)self::setting('sms_target_leads') / $rate);
         $days = (int)Db::val("SELECT COUNT(DISTINCT DATE(CONVERT_TZ(created_at, '+00:00', '-05:00'))) FROM sms_messages WHERE direction = 'outbound' AND step = 0 AND status <> 'error'");

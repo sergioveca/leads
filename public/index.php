@@ -532,8 +532,18 @@ switch (true) {
             'volume' => \Leads\Sms::volume(), 'pool' => \Leads\Sms::poolSize(), 'draft' => \Leads\Sms::autoDraft(), 'alerts' => \Leads\Sms::alerts(),
             'configured' => \Leads\Telnyx::configured(), 'inWindow' => \Leads\Sms::inWindow(),
             'job' => Db::one("SELECT * FROM job_state WHERE job = 'sms_send'"), 'autoJob' => Db::one("SELECT * FROM job_state WHERE job = 'sms_auto'"),
+            'past' => \Leads\Sms::pastCampaigns(), 'skips' => \Leads\Sms::importSkips(),
+            'bridge' => (string)\Leads\Env::get('SMS_HISTORY_BRIDGE_TOKEN', '') !== '',
         ], 'SMS');
         break;
+
+    case $path === '/sms/import' && $method === 'POST':
+        Auth::require(true);
+        $n = \Leads\Sms::importCampaigns((array)($_POST['ids'] ?? []));
+        Auth::audit('sms_import', "$n numbers from campaigns " . implode(',', array_map('intval', (array)($_POST['ids'] ?? []))));
+        View::flash($n ? "Checking $n numbers against the SMS app. Those who never replied get their next follow-up in the sending window"
+            . (\Leads\Sms::setting('sms_enabled') === '1' ? '.' : ' once sending is turned on.') : 'Nothing new to check in those campaigns.');
+        View::redirect('/sms');
 
     case $path === '/sms/settings' && $method === 'POST':
         Auth::require(true);

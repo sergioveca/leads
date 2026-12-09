@@ -207,6 +207,41 @@ $r = Sms::startCampaign((int)$draft['id'], $admin, 'https://leads.test');
 check($r['queued'] === 2 && Sms::autoDraft() === null, 'approve: 2 numbers queued');
 Db::setSetting('sms_auto_approval', '0');
 
+// ---------------------------------------------------------------- follow-ups for numbers the SMS app texted (CSV campaign)
+Db::run("INSERT INTO properties (parcel_id, workspace_id, municipality, address, owner1, first_seen_at, updated_at) VALUES ('S-IMP.', 1, 'DETROIT', '77 IMPORT ST', 'PERSON, A', UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+Db::run("INSERT INTO campaigns (workspace_id, name, status, sms_mode, source, properties, numbers, created_at, sent_at) VALUES (1, 'S-IMPORT', 'sent', 'csv', 'test', 1, 4, UTC_TIMESTAMP() - INTERVAL 14 DAY, UTC_TIMESTAMP() - INTERVAL 14 DAY)");
+$impId = (int)Db::val("SELECT id FROM campaigns WHERE name = 'S-IMPORT'");
+foreach (['3135559101', '3135559102', '3135559103', '3135559104'] as $ph) {
+    Db::run('INSERT INTO campaign_numbers (campaign_id, phone, parcel_id) VALUES (?, ?, ?)', [$impId, $ph, 'S-IMP.']);
+}
+$ago14 = gmdate('Y-m-d\TH:i:s\Z', time() - 14 * 86400);
+Sms::$bridgeFake = static fn(string $p): ?array => match ($p) {
+    '3135559101' => [['direction' => 'outbound', 'body' => 'day 0', 'status' => 'delivered', 'created_at' => $ago14]],
+    '3135559102' => [['direction' => 'outbound', 'body' => 'day 0', 'created_at' => $ago14], ['direction' => 'inbound', 'body' => 'yes', 'created_at' => $ago14]],
+    '3135559103' => [],
+    default => null,
+};
+$past = array_values(array_filter(Sms::pastCampaigns(), static fn($c) => (int)$c['id'] === $impId));
+check($past && (int)$past[0]['numbers'] === 4 && (int)$past[0]['available'] === 4, 'past CSV campaign listed with 4 numbers to check');
+check(Sms::importCampaigns([$impId]) === 4 && Sms::importCampaigns([$impId]) === 0, 'import: 4 numbers queued for checking, not twice');
+$msg = Sms::processImports(microtime(true) + 20);
+$imp = [];
+foreach (Db::all("SELECT phone, state, result FROM sms_imports") as $r) {
+    $imp[$r['phone']] = $r;
+}
+$t1 = Db::one("SELECT * FROM sms_threads WHERE phone = '3135559101'");
+check($t1 && (int)$t1['step'] === 1 && (int)$t1['imported'] === 1 && $t1['state'] === 'active' && $t1['address'] === '77 IMPORT ST'
+    && substr((string)$t1['first_sent_at'], 0, 10) === substr($ago14, 0, 10), 'never replied: continues with text 2 of 4, real first-text date kept: ' . $msg);
+check(abs(strtotime($t1['anchor_at'] . ' UTC') - (time() - 3 * 86400)) < 120, 'schedule anchored 3 days back, so day 7 comes 4 days after this follow-up');
+check(str_contains(Sms::render(1, $t1), 'again'), 'imported thread gets the day 3 message next');
+check($imp['3135559102']['state'] === 'skipped' && $imp['3135559102']['result'] === 'replied in the SMS app' && !Db::val("SELECT 1 FROM sms_threads WHERE phone = '3135559102'"), 'replied in the SMS app: left out');
+check($imp['3135559103']['state'] === 'skipped' && $imp['3135559103']['result'] === 'no texts in the SMS app', 'no history in the SMS app: left out');
+check($imp['3135559104']['state'] === 'pending' && str_contains($msg, 'not reachable'), 'SMS app unreachable: stays pending for the next run');
+Sms::$bridgeFake = null;
+Db::run('DELETE FROM sms_imports');
+Db::run('DELETE FROM campaign_numbers WHERE campaign_id = ?', [$impId]);
+Db::run('DELETE FROM campaigns WHERE id = ?', [$impId]);
+
 // ---------------------------------------------------------------- clean up (tests/smoke.php runs next on the same database)
 Telnyx::$fake = null;
 $ids = array_column(Db::all("SELECT id FROM campaigns WHERE id = ? OR auto = 1", [$cid]), 'id');

@@ -61,6 +61,31 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
   </div>
 </div>
 
+<?php if ($past): ?>
+<div class="card">
+  <h2 style="margin-top:0">Follow up past campaigns <span class="mute small">texted by the SMS app (CSV exports)</span></h2>
+  <p class="mute small">Leads asks the SMS app about each number: anyone who replied, opted out, failed, is DNC, in Podio, or a dead or delivered lead
+    is left out. The rest continue the sequence where the SMS app stopped (one text so far → the day 3 message, then day 7 and 14,
+    keeping the spacing). They go out in the sending window, follow-ups first, within the daily cap.
+    <?php if (!$bridge): ?><br><span class="status-error">SMS_HISTORY_BRIDGE_TOKEN is not in the server .env: Leads can't see who replied, so nothing will be queued.</span><?php endif; ?></p>
+  <form method="post" action="/sms/import">
+    <?= csrf_field() ?>
+    <table>
+      <tr><th></th><th>Campaign</th><th>Sent</th><th>Numbers</th><th>Not checked yet</th><th>Checking</th><th>Queued</th><th>Left out</th></tr>
+      <?php foreach ($past as $c): ?>
+      <tr><td><?php if ((int)$c['available'] > 0): ?><input type="checkbox" name="ids[]" value="<?= (int)$c['id'] ?>" checked><?php endif; ?></td>
+        <td><a href="/campaign?id=<?= (int)$c['id'] ?>"><?= e($c['name']) ?></a></td>
+        <td class="nowrap"><?= e(when($c['sent_at'] ?: $c['created_at'], 'M j')) ?></td>
+        <td><?= number_format((int)$c['numbers']) ?></td><td><?= number_format((int)$c['available']) ?></td>
+        <td><?= number_format((int)$c['checking']) ?></td><td><?= number_format((int)$c['queued']) ?></td><td><?= number_format((int)$c['skipped']) ?></td></tr>
+      <?php endforeach; ?>
+    </table>
+    <?php if (array_sum(array_column($past, 'available')) > 0): ?><p><button>Follow up the ticked campaigns</button></p><?php endif; ?>
+  </form>
+  <?php if ($skips): ?><p class="mute small">Left out: <?= e(implode(' · ', array_map(static fn($s) => $s['result'] . ' ' . number_format((int)$s['n']), $skips))) ?></p><?php endif; ?>
+</div>
+<?php endif; ?>
+
 <div class="card">
   <h2 style="margin-top:0">Conversations</h2>
   <p class="filters">

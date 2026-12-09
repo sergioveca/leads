@@ -47,6 +47,22 @@ Replies show on `/sms` (Replies / Unread) and on the lead's timeline; the thread
 which now reads the thread from Leads first (the SMS app bridge is the fallback for older texts). A typed reply on the
 thread page is sent right away (9 a.m.–9 p.m. only).
 
+## Follow-ups for past CSV campaigns (v1.15)
+
+Campaigns exported as CSV before SMS moved into Leads were texted by the SMS app, so Leads has their numbers
+(`campaign_numbers`) but not their replies. `/sms` › **Follow up past campaigns** puts the ticked campaigns' numbers in
+`sms_imports` (migration 012). The `sms_import` cron step then asks the SMS app's read-only bridge
+(`GET /api/bridge/conversations/+1…/messages`, `SMS_HISTORY_BRIDGE_TOKEN`) about each number and:
+
+- leaves it out if it replied there, has no texts there, its last text failed, it already got 4 texts, or the usual stop
+  rules apply (opted out, DNC, in Podio, dead/closed or delivered lead, already in a Leads thread);
+- otherwise opens a Leads thread at the next step (1 text so far → the day 3 message), due at the next sending slot.
+  `first_sent_at` keeps the real date of the first text; `anchor_at` is set so the remaining follow-ups keep their
+  spacing (day 7 comes 4 days after the day 3 one). `imported = 1` threads are left out of auto mode's lead-rate math.
+
+If the bridge can't be reached the number stays pending and the next run tries again. Sending follows the usual rules:
+window, daily cap, follow-ups before first texts.
+
 ## Auto mode
 
 On each sending day after `sms_plan_hour` (7 a.m.), `sms_auto` builds the day's draft "Auto · Tue Dec 8":

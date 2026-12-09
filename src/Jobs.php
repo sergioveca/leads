@@ -49,6 +49,7 @@ final class Jobs
         }
         // SMS first, so texts keep their pace whatever the data jobs do (Sms: sending window, daily cap, kill switch)
         $this->step('sms_send', fn() => Sms::dispatch(microtime(true) + min(100, $this->left() - 25)), 30);
+        $this->step('sms_import', fn() => Sms::processImports(microtime(true) + max(5, min(90, $this->left() - 40))), 30);
         $this->every('sms_forward_retry', 240, fn() => Sms::retryForwards(microtime(true) + 20), 25);
         $this->every('sms_checks', 3600, fn() => Sms::checks(), 10);
         if (Sms::setting('sms_auto') === '1') {
