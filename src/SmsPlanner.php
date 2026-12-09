@@ -352,7 +352,7 @@ final class SmsPlanner
         $rates = self::traceRates();
         $budget = self::creditsBudget($now);
         $spent = self::creditsSpentToday();
-        $hasDm = Env::get('DEALMACHINE_API_KEY', '') !== '';
+        $hasDm = SkipTrace::configured();
         $pendingLeads = $draft ? count(Campaigns::untraced((int)$draft['id'])) : 0;
         $pendingNumbers = (int)round($pendingLeads * $rates['npl']);
         $traceable = $hasDm ? max(0, self::traceableCount() - $pendingLeads) : 0;

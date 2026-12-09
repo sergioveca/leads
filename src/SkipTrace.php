@@ -10,6 +10,16 @@ namespace Leads;
  */
 final class SkipTrace
 {
+    /** True when a DealMachine key is set: 4Return's on Admin, or DEALMACHINE_API_KEY in .env. */
+    public static function configured(): bool
+    {
+        try {
+            return self::keyFor(null)[0] !== '';
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     /** Returns [apiKey, clientIdUsed] for a client: its own key if set, else 4Return's default key. */
     public static function keyFor(?int $clientId): array
     {

@@ -58,7 +58,7 @@ final class Jobs
         $this->step('sms_import', fn() => Sms::processImports(microtime(true) + max(5, min(90, $this->left() - 40))), 30);
         $this->every('sms_forward_retry', 240, fn() => Sms::retryForwards(microtime(true) + 20), 25);
         $this->every('sms_checks', 3600, fn() => Sms::checks(), 10);
-        if (Env::get('DEALMACHINE_API_KEY', '') !== '') {
+        if (SkipTrace::configured()) {
             // DealMachine's plan credits and billing cycle: the cap and the planner's daily budget follow them
             $this->every('dm_usage', 3600, function () {
                 $u = SkipTrace::syncUsage();
@@ -91,7 +91,7 @@ final class Jobs
         $this->loop('scoring', fn() => Scoring::rescore(5000), 2);
         $this->every('list_counts', 3600, fn() => 'counted ' . Lists::recount() . ' lists', 15);
         $this->autoTrace();
-        if (Env::get('DEALMACHINE_API_KEY', '') !== '') {
+        if (SkipTrace::configured()) {
             // leads traced before DealMachine's street address (with St/Ave/Rd) was stored; repeat lookups are free
             $this->loop('dm_address_backfill', fn() => SkipTrace::backfillAddresses(250), 20);
         }
@@ -134,7 +134,7 @@ final class Jobs
         if ($unscored > 0) {
             $left['scoring'] = number_format($unscored) . ' leads to score';
         }
-        $noAddr = Env::get('DEALMACHINE_API_KEY', '') !== '' ? (int)Db::val('SELECT COUNT(*) FROM properties WHERE dm_matched = 1 AND dm_address IS NULL') : 0;
+        $noAddr = SkipTrace::configured() ? (int)Db::val('SELECT COUNT(*) FROM properties WHERE dm_matched = 1 AND dm_address IS NULL') : 0;
         if ($noAddr > 0) {
             $left['dm_address_backfill'] = number_format($noAddr) . ' traced leads without the full street address';
         }
@@ -259,7 +259,7 @@ final class Jobs
 
     private function autoTrace(): void
     {
-        if (Db::setting('auto_trace', '1') !== '1' || Env::get('DEALMACHINE_API_KEY', '') === '') {
+        if (Db::setting('auto_trace', '1') !== '1' || !SkipTrace::configured()) {
             return;
         }
         $min = (int)Db::setting('trace_min_score', '50');

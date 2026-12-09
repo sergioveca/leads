@@ -67,7 +67,7 @@ if ($path === '/health') {
         ],
         'jobs' => $jobs,
         'storage_writable' => is_writable($root . '/storage'),
-        'dealmachine_key' => Env::get('DEALMACHINE_API_KEY', '') !== '',
+        'dealmachine_key' => SkipTrace::configured(),
         'time' => date('c'),
     ], JSON_PRETTY_PRINT);
     exit;
