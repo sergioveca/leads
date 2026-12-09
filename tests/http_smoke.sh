@@ -138,7 +138,7 @@ if [ "$WK" = '403' ]; then echo "ok   POST /sms/worker without the token: 403"; 
 page /reports "Costs and profit"
 page "/reports?period=last_month" "Weekly lead reports"
 page "/reports/leads?week=2026-12-07" "Seller Leads Detail"
-page /tracerfy "Approve a trace"
+page /tracerfy "Skiptrace"
 
 rm -f "$JAR" "$JAR.csv"
 [ $fails -eq 0 ] && echo "All HTTP checks passed" || { echo "$fails HTTP check(s) FAILED"; exit 1; }

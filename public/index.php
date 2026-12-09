@@ -662,7 +662,7 @@ switch (true) {
         View::render('tracerfy', [
             'configured' => \Leads\Tracerfy::configured(), 'candidates' => \Leads\Tracerfy::candidates(), 'jobs' => \Leads\Tracerfy::jobs(),
             'balance' => \Leads\Tracerfy::configured() ? \Leads\Tracerfy::balance() : null, 'price' => \Leads\Tracerfy::price(),
-        ], 'Tracerfy');
+        ], 'Skiptrace');
         break;
 
     case $path === '/tracerfy/approve' && $method === 'POST':

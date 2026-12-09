@@ -3,7 +3,7 @@
 $usd = static fn(float $v): string => '$' . number_format($v, 2);
 $labels = ['approved' => 'Approved, sending', 'submitted' => 'At Tracerfy', 'scrub' => 'DNC scrub next', 'scrubbing' => 'DNC scrub running', 'done' => 'Done', 'failed' => 'Failed', 'cancelled' => 'Cancelled'];
 ?>
-<h1>Tracerfy <span class="mute small">second skip tracer, for DealMachine's misses</span></h1>
+<h1>Skiptrace <span class="mute small">Tracerfy, the second skip tracer, for DealMachine's misses</span></h1>
 <p class="mute" style="margin-top:-8px">Leads DealMachine traced without a textable mobile can be traced again here. Nothing is sent to Tracerfy
   until you approve it. You pay per owner found (misses are free). New numbers are DNC-checked before they can be texted: DealMachine first (free), then Tracerfy's DNC scrub (federal + state DNC, TCPA litigators, $0.02 a mobile) for the mobiles DealMachine doesn't know;
   leads with a new mobile then go to the SMS planner as already-traced leads. <a href="/sms">SMS</a> · <a href="/reports">Reports</a></p>
