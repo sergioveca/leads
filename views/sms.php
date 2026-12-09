@@ -1,6 +1,6 @@
 <?php
 /** @var string $filter @var array $threads @var array $stats @var array $settings @var ?array $plan @var int $pool @var ?array $draft
- *  @var array $alerts @var bool $configured @var bool $inWindow @var ?array $job @var ?array $autoJob */
+ *  @var array $alerts @var bool $configured @var bool $inWindow @var ?array $job @var ?array $autoJob @var string $q @var int $page @var array $counts */
 $on = $settings['sms_enabled'] === '1';
 $auto = $settings['sms_auto'] === '1';
 $days = array_map('intval', explode(',', $settings['sms_days']));
@@ -104,13 +104,17 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
 
 <div class="card">
   <h2 style="margin-top:0">Conversations</h2>
-  <p class="filters">
-    <?php foreach (['replies' => 'Replies', 'unread' => 'Unread', 'active' => 'In sequence', 'stopped' => 'Stopped / failed', 'all' => 'All'] as $k => $label): ?>
-      <a class="chip <?= $filter === $k ? 'okc' : '' ?>" href="/sms?f=<?= $k ?>"><?= $label ?></a>
+  <?php $qs = static function (array $over = []) use ($filter, $q, $page): string { $a = array_filter(array_merge(['f' => $filter, 'q' => $q, 'p' => $page], $over), static fn($v) => $v !== '' && $v !== 1); return '?' . http_build_query($a); }; ?>
+  <form method="get" action="/sms" class="filters">
+    <?php foreach (\Leads\Sms::THREAD_FILTERS as $k => [$label]): ?>
+      <a class="chip <?= $filter === $k ? 'okc' : '' ?>" href="/sms<?= e($qs(['f' => $k, 'p' => 1])) ?>"><?= e($label) ?> <?= number_format((int)($counts[$k] ?? 0)) ?></a>
     <?php endforeach; ?>
-  </p>
+    <input type="hidden" name="f" value="<?= e($filter) ?>">
+    <input type="search" name="q" value="<?= e($q) ?>" placeholder="Phone or street" style="width:170px">
+    <button class="secondary">Search</button><?php if ($q !== ''): ?> <a class="small" href="/sms<?= e($qs(['q' => '', 'p' => 1])) ?>">clear</a><?php endif; ?>
+  </form>
   <table>
-    <tr><th>Number</th><th>Property</th><th>Last message</th><th>State</th><th class="hide-sm">When</th></tr>
+    <tr><th>Number</th><th>Property</th><th>Last message</th><th>State</th><th class="hide-sm">When</th><th></th></tr>
     <?php foreach ($threads as $t): ?>
     <tr<?= (int)$t['unread'] ? ' style="font-weight:600"' : '' ?>>
       <td class="nowrap"><a href="/sms/thread?phone=<?= e($t['phone']) ?>"><?= e(phone_fmt($t['phone'])) ?></a><?= $t['first_name'] ? '<div class="mute small">' . e($t['first_name']) . '</div>' : '' ?></td>
@@ -119,10 +123,20 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
       <td class="nowrap"><span class="chip"><?= e($stateLabel[$t['state']] ?? $t['state']) ?><?= $t['state'] === 'active' ? ' · ' . (int)$t['step'] . '/4' : '' ?></span>
         <?= $t['in_podio'] ? '<span class="chip okc">In Podio</span>' : '' ?></td>
       <td class="hide-sm small nowrap mute"><?= e(when($t['last_in_at'] ?? $t['last_out_at'] ?? $t['created_at'], 'M j g:i a')) ?></td>
+      <td><form method="post" action="/sms/delete" onsubmit="return confirm('Delete the whole conversation with <?= e(phone_fmt($t['phone'])) ?>? Every text is removed and this cannot be undone. Opt-outs are kept.')">
+        <?= csrf_field() ?><input type="hidden" name="phone" value="<?= e($t['phone']) ?>"><input type="hidden" name="back" value="<?= e($qs()) ?>">
+        <button class="secondary small" title="Delete conversation" aria-label="Delete conversation">🗑</button></form></td>
     </tr>
     <?php endforeach; ?>
-    <?php if (!$threads): ?><tr><td colspan="5" class="mute">Nothing here yet.</td></tr><?php endif; ?>
+    <?php if (!$threads): ?><tr><td colspan="6" class="mute">Nothing here<?= $q !== '' ? ' for “' . e($q) . '”' : ' yet' ?>.</td></tr><?php endif; ?>
   </table>
+  <?php $total = (int)($counts[$filter] ?? 0); $pages = max(1, (int)ceil($total / 50)); if ($pages > 1): ?>
+  <p class="filters small">
+    <?php if ($page > 1): ?><a class="chip" href="/sms<?= e($qs(['p' => $page - 1])) ?>">← Previous</a><?php endif; ?>
+    <span class="mute">Page <?= $page ?> of <?= $pages ?> · <?= number_format($total) ?> conversations</span>
+    <?php if ($page < $pages): ?><a class="chip" href="/sms<?= e($qs(['p' => $page + 1])) ?>">Next →</a><?php endif; ?>
+  </p>
+  <?php endif; ?>
 </div>
 
 <div class="card">

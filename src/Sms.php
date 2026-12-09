@@ -844,26 +844,90 @@ final class Sms
 
     // ------------------------------------------------------------------ inbox
 
-    public static function threads(string $filter = 'replies', int $limit = 100): array
+    /** Conversation list filters: label and WHERE clause. */
+    public const THREAD_FILTERS = [
+        'replies' => ['Replies', 't.last_in_at IS NOT NULL'],
+        'unread' => ['Unread', 't.unread = 1'],
+        'active' => ['In sequence', "t.state = 'active'"],
+        'stopped' => ['Stopped / failed', "t.state IN ('stopped', 'failed')"],
+        'all' => ['All', '1 = 1'],
+    ];
+
+    /** Search on the conversation list: digits match the phone number, anything else the street. */
+    private static function threadSearch(string $q): array
     {
-        $where = match ($filter) {
-            'unread' => 'WHERE t.unread = 1',
-            'active' => "WHERE t.state = 'active'",
-            'stopped' => "WHERE t.state IN ('stopped', 'failed')",
-            'all' => '',
-            default => 'WHERE t.last_in_at IS NOT NULL',
-        };
+        $q = trim($q);
+        if ($q === '') {
+            return ['', []];
+        }
+        $digits = preg_replace('/\D/', '', $q);
+        if ($digits !== '' && strlen($digits) >= 3 && !preg_match('/[a-z]/i', $q)) {
+            return [' AND t.phone LIKE ?', ['%' . substr($digits, -10) . '%']];
+        }
+        return [' AND (t.address LIKE ? OR p.address LIKE ?)', ['%' . $q . '%', '%' . $q . '%']];
+    }
+
+    /** One page of conversations, most recent activity first. */
+    public static function threads(string $filter = 'replies', int $limit = 50, int $offset = 0, string $q = ''): array
+    {
+        $where = (self::THREAD_FILTERS[$filter] ?? self::THREAD_FILTERS['replies'])[1];
+        [$sw, $sp] = self::threadSearch($q);
         $order = in_array($filter, ['replies', 'unread'], true) ? 't.last_in_at DESC' : 'COALESCE(t.last_in_at, t.last_out_at, t.created_at) DESC';
         return Db::all(
             "SELECT t.*, p.address AS prop_address, p.status AS lead_status,
                     (SELECT m.body FROM sms_messages m WHERE m.phone = t.phone ORDER BY m.id DESC LIMIT 1) AS last_body,
                     (SELECT m.direction FROM sms_messages m WHERE m.phone = t.phone ORDER BY m.id DESC LIMIT 1) AS last_dir,
                     (SELECT 1 FROM podio_pushes pp WHERE pp.phone = t.phone LIMIT 1) AS in_podio
-             FROM sms_threads t LEFT JOIN properties p ON p.parcel_id = t.parcel_id $where ORDER BY $order LIMIT " . (int)$limit
+             FROM sms_threads t LEFT JOIN properties p ON p.parcel_id = t.parcel_id WHERE $where$sw ORDER BY $order, t.phone
+             LIMIT " . max(1, $limit) . ' OFFSET ' . max(0, $offset),
+            $sp
         );
     }
 
-    /** @return array<int,array{direction:string, body:string, created_at:string, status:string}> oldest first */
+    /** How many conversations each filter has (with the search applied). */
+    public static function threadCounts(string $q = ''): array
+    {
+        [$sw, $sp] = self::threadSearch($q);
+        $cols = [];
+        foreach (self::THREAD_FILTERS as $k => [, $w]) {
+            $cols[] = "SUM($w) AS `$k`";
+        }
+        $r = Db::one('SELECT ' . implode(', ', $cols) . " FROM sms_threads t LEFT JOIN properties p ON p.parcel_id = t.parcel_id WHERE 1 = 1$sw", $sp) ?? [];
+        return array_map(static fn($v) => (int)$v, $r);
+    }
+
+    /**
+     * Deletes everything Leads has about a number's conversation: the thread, every text in and out, its webhooks,
+     * the "Text from" notes on the lead, and the past-campaign check. The opt-out list is never touched (a STOP
+     * stays a STOP). $podio also removes the Podio push record (the Podio items themselves stay in Podio);
+     * $allowAgain also removes the number from campaigns, so it can be picked and texted again.
+     *
+     * @return array<string,int> rows removed per table
+     */
+    public static function deleteConversation(string $phone, bool $podio = false, bool $allowAgain = false): array
+    {
+        $phone = Telnyx::phone10($phone);
+        if (strlen($phone) !== 10) {
+            return [];
+        }
+        $fmt = sprintf('(%s) %s-%s', substr($phone, 0, 3), substr($phone, 3, 3), substr($phone, 6));
+        $out = [
+            'texts' => Db::run('DELETE FROM sms_messages WHERE phone = ?', [$phone])->rowCount(),
+            'conversation' => Db::run('DELETE FROM sms_threads WHERE phone = ?', [$phone])->rowCount(),
+            'webhooks' => Db::run('DELETE FROM sms_webhooks WHERE body LIKE ?', ['%+1' . $phone . '%'])->rowCount(),
+            'notes' => Db::run("DELETE FROM lead_events WHERE kind = 'note' AND body LIKE ?", ['Text from ' . $fmt . ':%'])->rowCount(),
+            'checks' => Db::run('DELETE FROM sms_imports WHERE phone = ?', [$phone])->rowCount(),
+        ];
+        if ($podio) {
+            $out['podio'] = Db::run('DELETE FROM podio_pushes WHERE phone = ?', [$phone])->rowCount();
+        }
+        if ($allowAgain) {
+            $out['campaigns'] = Db::run('DELETE FROM campaign_numbers WHERE phone = ?', [$phone])->rowCount()
+                + Db::run('DELETE FROM sms_export_log WHERE phone = ?', [$phone])->rowCount();
+        }
+        return $out;
+    }
+
     public static function messages(string $phone10): array
     {
         return Db::all('SELECT id, direction, body, created_at, status, step, error FROM sms_messages WHERE phone = ? ORDER BY id', [Telnyx::phone10($phone10)]);

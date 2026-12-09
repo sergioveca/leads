@@ -543,8 +543,11 @@ switch (true) {
     case $path === '/sms':
         Auth::require(true);
         $filter = in_array($_GET['f'] ?? '', ['replies', 'unread', 'active', 'stopped', 'all'], true) ? (string)$_GET['f'] : 'replies';
+        $q = mb_substr(trim((string)($_GET['q'] ?? '')), 0, 80);
+        $page = max(1, (int)($_GET['p'] ?? 1));
         View::render('sms', [
-            'filter' => $filter, 'threads' => \Leads\Sms::threads($filter), 'stats' => \Leads\Sms::stats(), 'settings' => \Leads\Sms::settings(),
+            'filter' => $filter, 'q' => $q, 'page' => $page, 'counts' => \Leads\Sms::threadCounts($q),
+            'threads' => \Leads\Sms::threads($filter, 50, ($page - 1) * 50, $q), 'stats' => \Leads\Sms::stats(), 'settings' => \Leads\Sms::settings(),
             'plan' => Db::one('SELECT * FROM sms_plans WHERE day = ?', [\Leads\Sms::now()->format('Y-m-d')]), 'pool' => \Leads\Sms::poolSize(),
             'draft' => \Leads\SmsPlanner::draft(), 'alerts' => \Leads\Sms::alerts(),
             'configured' => \Leads\Telnyx::configured(), 'inWindow' => \Leads\Sms::inWindow(),
@@ -593,6 +596,19 @@ switch (true) {
             View::flash('Not sent: ' . $e->getMessage(), 'err');
         }
         View::redirect('/sms/thread?phone=' . $phone);
+
+    case $path === '/sms/delete' && $method === 'POST':
+        Auth::require(true);
+        $phone = \Leads\Telnyx::phone10((string)($_POST['phone'] ?? ''));
+        $r = \Leads\Sms::deleteConversation($phone, !empty($_POST['podio']), !empty($_POST['again']));
+        if (!$r) {
+            View::flash('Not a valid number.', 'err');
+            View::redirect('/sms');
+        }
+        Auth::audit('sms_delete', $phone . ': ' . json_encode($r));
+        View::flash('Conversation with ' . phone_fmt($phone) . ' deleted (' . $r['texts'] . ' texts'
+            . (isset($r['podio']) ? ', Podio record removed' : '') . (isset($r['campaigns']) ? ', can be texted again' : '') . '). The opt-out list is unchanged.');
+        View::redirect('/sms' . (!empty($_POST['back']) && str_starts_with((string)$_POST['back'], '?') ? (string)$_POST['back'] : ''));
 
     case $path === '/sms/stop' && $method === 'POST':
         Auth::require(true);

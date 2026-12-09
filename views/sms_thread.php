@@ -51,5 +51,16 @@ $main = $props[0] ?? null;
       <label class="small"><input type="checkbox" name="optout" value="1"> and add to the opt-out list</label>
     </form>
     <?php endif; ?>
+    <?php if ($thread || $messages): ?>
+    <h2>Delete conversation</h2>
+    <form method="post" action="/sms/delete" onsubmit="return confirm('Delete the whole conversation with <?= e(phone_fmt($phone)) ?>? This cannot be undone.')">
+      <?= csrf_field() ?><input type="hidden" name="phone" value="<?= e($phone) ?>">
+      <p class="mute small">Removes every text in and out, the conversation, its webhooks and the “Text from” notes on the lead.
+        The opt-out list is never touched.</p>
+      <p><label class="small"><input type="checkbox" name="podio" value="1"> Also remove the Podio push record (billing count; the items stay in Podio)</label><br>
+        <label class="small"><input type="checkbox" name="again" value="1"> Also allow texting this number again (removes it from campaigns)</label></p>
+      <p><button class="secondary">Delete conversation</button></p>
+    </form>
+    <?php endif; ?>
   </div>
 </div>

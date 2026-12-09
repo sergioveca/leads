@@ -194,6 +194,22 @@ check($sentTo === [] && Db::val("SELECT CONCAT(state, '/', stop_reason) FROM sms
 check(Sms::render(2, ['first_name' => '', 'address' => '9 Elm St, Detroit']) === 'Hi, checking back on 9 Elm St, are you open to receiving an offer on it?', 'no first name: "Hi"');
 check(count(Sms::threads('replies')) === 2 && count(Sms::messages('3135559005')) === 3, 'inbox lists replies; thread has every text');
 
+// ---------------------------------------------------------------- conversation list and delete
+$c = Sms::threadCounts();
+check($c['replies'] === 2 && $c['all'] >= 3 && count(Sms::threads('all', 2, 0)) === 2 && count(Sms::threads('all', 50, 2)) === $c['all'] - 2, 'conversations: counts per filter, pages: ' . json_encode($c));
+check(count(Sms::threads('all', 50, 0, '559005')) === 1 && Sms::threadCounts('(313) 555-9005')['all'] === 1 && count(Sms::threads('all', 50, 0, '500 Main')) === 1, 'search by phone or street');
+Db::run("INSERT INTO opt_outs (value, kind, note, created_at) VALUES ('3135559005', 'phone', 'test', UTC_TIMESTAMP())");
+$del = Sms::deleteConversation('3135559005');
+check($del['conversation'] === 1 && $del['texts'] === 3 && !Db::val("SELECT 1 FROM sms_messages WHERE phone = '3135559005'")
+    && Db::val("SELECT 1 FROM opt_outs WHERE value = '3135559005'") && Db::val("SELECT 1 FROM podio_pushes WHERE phone = '3135559005'"),
+    'delete: conversation and texts gone, opt-out and Podio record kept: ' . json_encode($del));
+Db::run("INSERT INTO sms_threads (phone, workspace_id, state, created_at) VALUES ('3135559005', 1, 'replied', UTC_TIMESTAMP())");
+$del = Sms::deleteConversation('3135559005', true, false);
+check(($del['podio'] ?? 0) === 1 && !Db::val("SELECT 1 FROM podio_pushes WHERE phone = '3135559005'") && Db::val("SELECT 1 FROM opt_outs WHERE value = '3135559005'"),
+    'delete with Podio: push record removed, opt-out still kept');
+$del = Sms::deleteConversation('3135559001', false, true);
+check(($del['campaigns'] ?? 0) >= 1 && !Db::val("SELECT 1 FROM campaign_numbers WHERE phone = '3135559001'"), 'delete "allow texting again": number leaves its campaign');
+
 // ---------------------------------------------------------------- alerts, the planner
 check(Sms::alert('test alert', 'test') === 'test' && Sms::alert('test alert', 'test') === null && Sms::alerts()[0]['text'] === 'test alert', 'alerts: once a day per kind, kept for the page');
 
