@@ -1028,6 +1028,40 @@ switch (true) {
         echo json_encode(['ok' => $ok, 'text' => $text, 'posted' => $method === 'POST'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         exit;
 
+    case $path === '/admin/projection.json':
+        // read-only numbers for a Home Detroit supply/yield projection
+        Auth::require(true);
+        header('Content-Type: application/json');
+        $q = static fn(string $sql, array $p = []) => Db::all($sql, $p);
+        [$ew, $ep] = Sms::eligibleWhere();
+        $out = [
+            'yields' => \Leads\SmsPlanner::yields(),
+            'trace_rates' => \Leads\SmsPlanner::traceRates(),
+            'traceable_now' => \Leads\SmsPlanner::traceableCount(),
+            'min_score' => Sms::setting('sms_min_score'),
+            'traceable_by_score' => $q("SELECT CASE WHEN p.score >= 60 THEN '60+' WHEN p.score >= 40 THEN '40-59' WHEN p.score >= 25 THEN '25-39' ELSE '<25' END AS band, COUNT(*) AS n
+                                        FROM properties p WHERE $ew AND p.traced_at IS NULL GROUP BY band", $ep),
+            'traceable_by_county' => $q("SELECT p.county, COUNT(*) AS n FROM properties p WHERE $ew AND p.traced_at IS NULL GROUP BY p.county", $ep),
+            'traced_ready' => count(\Leads\SmsPlanner::tracedLeads(20000)),
+            'untraced_any_score' => (function () {
+                [$w, $p] = \Leads\LeadQuery::where(\Leads\LeadQuery::filters(['ws' => \Leads\Workspace::DETROIT, 'view' => 'pool', 'status' => 'new', 'min' => 0, 'all' => ['individual'], 'texted' => 'never']));
+                return Db::all("SELECT CASE WHEN p.score >= 50 THEN '50+' WHEN p.score >= 35 THEN '35-49' WHEN p.score >= 20 THEN '20-34' ELSE '<20' END AS band, p.county, COUNT(*) AS n
+                                FROM properties p WHERE $w AND p.traced_at IS NULL GROUP BY band, p.county", $p);
+            })(),
+            'ws1_properties' => $q("SELECT is_excluded, (traced_at IS NOT NULL) AS traced, COUNT(*) AS n FROM properties WHERE workspace_id = 1 GROUP BY is_excluded, traced"),
+            'exclude_reasons' => $q("SELECT exclude_reason, COUNT(*) AS n FROM properties WHERE workspace_id = 1 AND is_excluded = 1 GROUP BY exclude_reason ORDER BY n DESC LIMIT 12"),
+            'threads' => $q("SELECT state, step, COUNT(*) AS n FROM sms_threads GROUP BY state, step"),
+            'texts_by_day' => $q("SELECT DATE(CONVERT_TZ(created_at,'+00:00','-05:00')) AS d, SUM(direction='outbound') AS sent, SUM(direction='inbound') AS replies FROM sms_messages WHERE created_at > UTC_TIMESTAMP() - INTERVAL 21 DAY GROUP BY d ORDER BY d"),
+            'podio_by_day' => $q("SELECT DATE(CONVERT_TZ(created_at,'+00:00','-05:00')) AS d, COUNT(DISTINCT phone) AS n FROM podio_pushes WHERE created_at > UTC_TIMESTAMP() - INTERVAL 30 DAY GROUP BY d ORDER BY d"),
+            'podio_total' => Db::val('SELECT COUNT(DISTINCT phone) FROM podio_pushes'),
+            'credits_by_type' => $q("SELECT trigger_type, SUM(submitted) AS leads, SUM(credits_used) AS credits FROM skiptrace_runs WHERE created_at > UTC_TIMESTAMP() - INTERVAL 30 DAY GROUP BY trigger_type"),
+            'dm' => ['remaining' => Db::setting('dm_credits_remaining'), 'used' => Db::setting('dm_credits_used'), 'cycle_end' => Db::setting('dm_cycle_end')],
+            'plans' => $q('SELECT * FROM sms_plans ORDER BY day DESC LIMIT 5'),
+            'settings' => array_combine($k = ['sms_target_leads', 'sms_daily_cap', 'sms_explore_pct', 'sms_credits_day', 'sms_min_stack'], array_map(static fn($x) => Sms::setting($x), $k)),
+        ];
+        echo json_encode($out, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+        exit;
+
     case $path === '/admin/dm-usage.json':
         // DealMachine's own view of the account: plan credits, used, remaining, billing cycle (read-only)
         Auth::require(true);
