@@ -291,9 +291,11 @@ final class SkipTrace
      */
     public static function refreshMarket(int $limit = 250): int
     {
-        $rows = Db::all("SELECT p.parcel_id, p.county, p.apn FROM properties p LEFT JOIN sms_threads t ON t.parcel_id = p.parcel_id AND t.state = 'active'
+        // only leads that will still be texted (an active thread): the re-check costs ~0.55 credits a lead, so traced
+        // leads with no number to text are never re-checked (new traces get the market status in the same lookup)
+        $rows = Db::all("SELECT p.parcel_id, MIN(p.county) AS county, MIN(p.apn) AS apn FROM properties p JOIN sms_threads t ON t.parcel_id = p.parcel_id AND t.state = 'active'
                          WHERE p.dm_matched = 1 AND p.dm_listed IS NULL
-                         ORDER BY (t.step = 0) DESC, (t.phone IS NOT NULL) DESC, p.score DESC LIMIT " . max(1, min(250, $limit)));
+                         GROUP BY p.parcel_id ORDER BY MIN(t.step) ASC, MAX(p.score) DESC LIMIT " . max(1, min(250, $limit)));
         if (!$rows) {
             return 0;
         }
