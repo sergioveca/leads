@@ -1,0 +1,9 @@
+{
+  "county": "macomb",
+  "year": 2027,
+  "url": "https://macombgov.org/sites/default/files/files/2026-12/TR_MacombTaxSale2026V2_1.pdf",
+  "sha256": "7c6869d77bfda3348083085b5690ddefe4aa9e9e34028a4d87fdb71684aa2442",
+  "bytes": 3972475,
+  "parcels": 2910,
+  "fetched_at": "2026-12-09T05:53:01Z"
+}
