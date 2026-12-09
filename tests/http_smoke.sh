@@ -137,6 +137,8 @@ if [ "$WK" = '403' ]; then echo "ok   POST /sms/worker without the token: 403"; 
 
 CT=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/cron/tick")
 if [ "$CT" = '405' ]; then echo "ok   GET /cron/tick: 405 (POST only)"; else echo "FAIL /cron/tick: $CT"; fails=$((fails+1)); fi
+CS=$(curl -sS "$BASE/cron/status")
+if echo "$CS" | grep -q '"tick_age_s"'; then echo "ok   /cron/status: $CS"; else echo "FAIL /cron/status: $CS"; fails=$((fails+1)); fi
 
 # Reports tab: costs and the weekly lead report (no Podio in CI: the page says so instead of failing)
 page /reports "Costs and profit"

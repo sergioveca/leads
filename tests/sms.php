@@ -183,6 +183,8 @@ check(\Leads\Slack::post(['text' => 'x'], '123.4') === null, 'no bot token: a th
 $eod = SmsPlanner::eodText(Sms::now()->format('Y-m-d'));
 check(str_contains($eod, 'Podio leads* (goal') && str_contains($eod, 'Texts: ') && str_contains($eod, 'Replies: ') && str_contains($eod, 'Leads per 100 texts'),
     'end-of-day report: Podio vs goal, texts, replies, yields: ' . mb_substr($eod, 0, 200));
+[$hOk, $hText] = \Leads\Health::report();
+check(str_contains($hText, 'Leads system check') && str_contains($hText, 'Jobs (GitHub loop)') && str_contains($hText, 'Auto mode'), '7:30 system check text: ' . mb_substr($hText, 0, 160));
 // text 5: only for leads whose tax foreclosure date is still ahead, with no carrier flag words
 Db::run("INSERT INTO signals (parcel_id, type, source, source_ref, event_date, active, first_seen_at, last_seen_at) VALUES ('DL-1', 'tax_forfeiture', 'test', '2099', '2099-03-31', 1, UTC_TIMESTAMP(), UTC_TIMESTAMP()),
          ('DL-2', 'tax_forfeiture', 'test', '2020', '2020-03-31', 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())");

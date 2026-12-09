@@ -71,6 +71,7 @@ final class Jobs
                 return $n ? "$n checked, " . (int)Db::val('SELECT COUNT(*) FROM properties WHERE dm_listed = 1') . ' listed for sale in all' : 'all checked';
             }, 20);
         }
+        $this->every('morning_check', 300, fn() => Health::morningTick(), 15); // 7:30 a.m. system check in Slack
         $this->every('text_costs', 3600, fn() => Costs::backfillTextCosts(), 10);
         $this->step('tracerfy', fn() => Tracerfy::tick(), 20); // only approved jobs: nothing is sent without approval
         if (Sms::setting('sms_auto') === '1') {

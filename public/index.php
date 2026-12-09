@@ -129,6 +129,16 @@ if ($path === '/telnyx/webhook') {
 // Outside scheduler (GitHub Actions "Jobs tick", every 5 min): one ~50 s round of the scheduled jobs, so nothing
 // depends on the Plesk Scheduled Task or a PC. No secret: it only runs what the schedule runs anyway, at most once
 // every 4 minutes, and the jobs lock stops overlaps.
+// Public, read-only: how long ago the jobs last ticked (for the GitHub watchdog). Nothing private in it.
+if ($path === '/cron/status') {
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    $last = (int)Db::setting('cron_tick_at', '0');
+    $age = $last ? time() - $last : null;
+    echo json_encode(['ok' => $age !== null && $age < 1200, 'tick_age_s' => $age, 'version' => LEADS_VERSION]);
+    exit;
+}
+
 if ($path === '/cron/tick') {
     header('Content-Type: application/json');
     if ($method !== 'POST') {
@@ -1005,6 +1015,17 @@ switch (true) {
             $note = \Leads\PodioSeller::slackNote($phone, (string)$push['seller_url'], trim((string)($props[0]['full_name'] ?? '')));
         }
         echo json_encode(['posted' => $card !== null, 'has_property' => str_contains((string)json_encode($card), 'Property:*'), 'in_podio' => (bool)$push, 'note_posted' => $note]);
+        exit;
+
+    case $path === '/admin/health.json':
+        // the 7:30 system check, now (POST also posts it to Slack)
+        Auth::require(true);
+        header('Content-Type: application/json');
+        [$ok, $text] = \Leads\Health::report();
+        if ($method === 'POST') {
+            Sms::alert($text, null, $ok ? ':white_check_mark: ' : ':warning: ');
+        }
+        echo json_encode(['ok' => $ok, 'text' => $text, 'posted' => $method === 'POST'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         exit;
 
     case $path === '/admin/dm-usage.json':

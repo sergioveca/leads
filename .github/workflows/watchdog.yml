@@ -1,0 +1,36 @@
+# Watchdog, independent of any PC: every hour it asks Leads how long ago its jobs last ticked (public /cron/status).
+# If the jobs are stale (20+ minutes) or the site doesn't answer, it restarts the "Jobs tick" loop and FAILS, so
+# GitHub emails the repository owner about the failed run. Leads' own 7:30 a.m. Slack check covers everything else.
+name: Watchdog
+
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Are Leads' jobs ticking?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body=$(curl -s -m 30 -A 'curl/8.5.0' https://leads.4-return.com/cron/status || true)
+          echo "status: $body"
+          if echo "$body" | grep -q '"ok":true'; then
+            echo "Leads jobs are ticking."
+            exit 0
+          fi
+          # stale or down: make sure the tick loop is running (a no-op if one is already queued or running)
+          running=$(gh run list --repo "${{ github.repository }}" --workflow jobs-tick.yml --limit 5 --json status -q '[.[] | select(.status=="in_progress" or .status=="queued" or .status=="pending")] | length')
+          if [ "${running:-0}" = "0" ]; then
+            gh workflow run jobs-tick.yml --repo "${{ github.repository }}" --ref main && echo "Restarted the Jobs tick loop."
+          fi
+          echo "::error::Leads jobs are not ticking (status: ${body:-no answer}). Loop restart requested; check https://leads.4-return.com/admin"
+          exit 1
