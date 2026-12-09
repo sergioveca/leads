@@ -21,7 +21,7 @@ jobs:
       - name: Run one round of jobs
         run: |
           # the host's firewall rejects unknown and browser-like user agents: use curl's
-          code=$(curl -s -o out.json -w '%{http_code}' -m 90 -X POST -A 'curl/8.5.0' https://leads.4-return.com/cron/tick || echo 000)
+          code=$(curl -s -o out.json -w '%{http_code}' -m 90 -X POST -d '' -A 'curl/8.5.0' https://leads.4-return.com/cron/tick || echo 000)
           echo "HTTP $code: $(head -c 400 out.json 2>/dev/null)"
           # 429 = another tick ran in the last 4 minutes: fine
           if [ "$code" != "200" ] && [ "$code" != "429" ]; then
