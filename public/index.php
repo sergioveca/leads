@@ -954,7 +954,7 @@ switch (true) {
             $out = ['parcel' => $pid];
             foreach (['default' => null, 'fields' => ['market_status', 'property_type', 'num_units', 'mls_current_listing_price', 'mls_days_on_market', 'estimated_value', 'phones', 'full_name']] as $k => $fields) {
                 $b = $body + ($fields ? ['fields' => $fields] : []);
-                $r = eadshttp::request('post', dealmachine::base() . '/enrichment/apn', ['Authorization: Bearer ' . $key, 'Content-Type: application/json', 'Accept: application/json'], json_encode($b), 60);
+                $r = \Leads\Http::request('POST', DealMachine::base() . '/enrichment/apn', ['Authorization: Bearer ' . $key, 'Content-Type: application/json', 'Accept: application/json'], json_encode($b), 60);
                 $j = json_decode($r['body'], true);
                 $d = $j['data'][0] ?? [];
                 $out[$k] = ['status' => $r['status'], 'credits' => $j['credits'] ?? null, 'keys' => array_keys($d),
