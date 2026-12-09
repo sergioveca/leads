@@ -1255,8 +1255,17 @@ final class Sms
             $lines[] = '_No property in Leads for this number (older SMS app campaign)._';
         }
         $lines[] = '';
-        $lines[] = '*Latest reply:*';
-        $lines[] = '"' . mb_strimwidth($text, 0, 2500, '…') . '"';
+        // every reply of this seller, oldest first: a later reply edits the same card instead of posting a new one
+        $ins = array_reverse(Db::all("SELECT body, created_at FROM sms_messages WHERE phone = ? AND direction = 'inbound' ORDER BY id DESC LIMIT 12", [$phone]));
+        if (count($ins) > 1) {
+            $lines[] = '*Replies (' . count($ins) . '):*';
+            foreach ($ins as $m) {
+                $lines[] = '• "' . mb_strimwidth(trim((string)$m['body']), 0, 400, '…') . '" _' . date('g:i a', (int)strtotime(self::utcToLocal((string)$m['created_at']))) . '_';
+            }
+        } else {
+            $lines[] = '*Latest reply:*';
+            $lines[] = '"' . mb_strimwidth($text, 0, 2500, '…') . '"';
+        }
         $lines[] = '_Answered: ' . $which . ($campaign !== '' ? ' · ' . $campaign : '') . '_';
         $blocks = [['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => implode("\n", $lines)]]];
         $buttons = [['type' => 'button', 'style' => 'primary', 'text' => ['type' => 'plain_text', 'text' => 'New Podio Seller'],
@@ -1268,6 +1277,11 @@ final class Sms
         $blocks[] = ['type' => 'actions', 'elements' => $buttons];
         $payload = ['text' => 'Reply from ' . $fmt . ($p ? ' · ' . $p['address'] : '') . ': ' . mb_strimwidth($text, 0, 200, '…'), 'blocks' => $blocks];
         if ($post && ($url !== '' || Slack::canThread())) {
+            // the seller already has a card from Leads: edit it (all replies listed), no second card
+            $old = (string)($t['slack_ts'] ?? Db::val('SELECT slack_ts FROM sms_threads WHERE phone = ?', [$phone]) ?? '');
+            if ($old !== '' && Slack::update($old, $payload)) {
+                return $payload;
+            }
             $ts = Slack::post($payload);
             if ($ts) {
                 // the card's message id: "In Podio" and other notes about this seller go into its thread

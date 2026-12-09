@@ -45,6 +45,20 @@ final class Slack
         }
     }
 
+    /** Edits a message the bot posted (e.g. a seller's card, to list every reply). False when it can't. */
+    public static function update(string $ts, array $payload): bool
+    {
+        if (!self::canThread() || $ts === '') {
+            return false;
+        }
+        $channel = (string)(Db::setting('slack_channel_id') ?: self::channel());
+        $r = self::api('chat.update', ['channel' => $channel, 'ts' => $ts, 'text' => $payload['text'] ?? '', 'blocks' => $payload['blocks'] ?? []]);
+        if (empty($r['ok'])) {
+            Log::error('slack chat.update: ' . ($r['error'] ?? '?'));
+        }
+        return !empty($r['ok']);
+    }
+
     /**
      * Posts a message (text + optional blocks). Returns the message ts when posted with the bot token, '' when sent
      * through the webhook, null on failure.
@@ -58,6 +72,9 @@ final class Slack
             }
             $r = self::api('chat.postMessage', $body);
             if (!empty($r['ok'])) {
+                if (!empty($r['channel']) && Db::setting('slack_channel_id') !== $r['channel']) {
+                    Db::setSetting('slack_channel_id', (string)$r['channel']); // chat.update needs the id, not the #name
+                }
                 return (string)($r['ts'] ?? '');
             }
             Log::error('slack chat.postMessage: ' . ($r['error'] ?? '?'));

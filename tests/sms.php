@@ -173,6 +173,11 @@ $tsKept = (string)Db::val("SELECT slack_ts FROM sms_threads WHERE phone = '31355
 $noteTs = \Leads\Slack::post(['text' => 'In Podio'], $tsKept);
 check($tsKept === '1700000000.0001' && ($slackCalls[1][1]['thread_ts'] ?? '') === $tsKept && $noteTs !== null && empty($slackCalls[0][1]['thread_ts']),
     'Slack threads: card posted with chat.postMessage, its ts kept, the Podio note goes into that thread');
+$before = count($slackCalls);
+Sms::replyCard('3135559001', 'How much?', (array)Db::one("SELECT * FROM sms_threads WHERE phone = '3135559001'"));
+$lastCall = end($slackCalls);
+check(count($slackCalls) === $before + 1 && $lastCall[0] === 'chat.update' && $lastCall[1]['ts'] === $tsKept,
+    'second reply from the same seller edits the original card (chat.update), no new card');
 putenv('SLACK_BOT_TOKEN'); putenv('SLACK_CHANNEL'); \Leads\Slack::$fake = null;
 check(\Leads\Slack::post(['text' => 'x'], '123.4') === null, 'no bot token: a thread note is never posted as a loose message');
 $eod = SmsPlanner::eodText(Sms::now()->format('Y-m-d'));
