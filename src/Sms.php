@@ -546,6 +546,17 @@ final class Sms
         Auth::audit('sms_reply', $phone);
     }
 
+    /**
+     * Opt-out in a sentence ("Stop and no thank you", "please stop texting me", "remove me from your list"): Telnyx
+     * and the exact STOP words don't catch these, so Leads adds the number to its own opt-out list.
+     */
+    public const OPT_OUT_SQL = '^[^a-z]*(stop|unsubscribe)([^a-z]|$)|please stop|stop (texting|messaging|contacting|sending|calling)|unsubscribe|remove (me|my number|this number)|take me off|(do ?not|don.?t|dont) (text|contact|message)|opt ?out|lose (this|my) number';
+
+    public static function isOptOut(string $text): bool
+    {
+        return (bool)preg_match('/' . self::OPT_OUT_SQL . '/i', strtolower(trim($text)));
+    }
+
     public static function optOut(string $phone, string $note): void
     {
         Db::run("INSERT IGNORE INTO opt_outs (value, kind, note, created_at) VALUES (?, 'phone', ?, UTC_TIMESTAMP())", [Telnyx::phone10($phone), mb_substr($note, 0, 255)]);
@@ -607,8 +618,8 @@ final class Sms
                        stop_reason = IF(state IN ('active', 'done'), 'reply', stop_reason), next_at = IF(state = 'active', NULL, next_at),
                        state = IF(state IN ('active', 'done'), 'replied', state) WHERE phone = ?", [$phone]);
             $word = strtoupper(trim((string)preg_replace('/[^A-Za-z ]/', '', $text)));
-            if (in_array($word, self::STOP_WORDS, true)) {
-                self::optOut($phone, 'Replied ' . $word . ' to a text');
+            if (in_array($word, self::STOP_WORDS, true) || self::isOptOut($text)) {
+                self::optOut($phone, 'Replied ' . mb_substr(in_array($word, self::STOP_WORDS, true) ? $word : trim($text), 0, 60) . ' to a text');
                 Db::run("UPDATE sms_threads SET state = 'stopped', stop_reason = 'opt_out' WHERE phone = ?", [$phone]);
             } elseif (in_array($word, self::START_WORDS, true)) {
                 Db::run("DELETE FROM opt_outs WHERE value = ? AND kind = 'phone' AND note LIKE 'Replied %'", [$phone]);
