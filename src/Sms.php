@@ -513,9 +513,12 @@ final class Sms
         if (Db::val("SELECT 1 FROM opt_outs WHERE value = ? AND kind = 'phone'", [$phone])) {
             throw new \InvalidArgumentException('This number opted out: no more texts.');
         }
+        // Quiet hours (9 p.m.-9 a.m.) are for texts we start. Answering a seller who texted us in the last 24 hours is
+        // part of their conversation, so it may go out any time; anything else waits for 9 a.m.-9 p.m.
         $h = (int)self::now()->format('G');
-        if ($h < 9 || $h >= 21) {
-            throw new \InvalidArgumentException('Texts only go out between 9 a.m. and 9 p.m. Detroit time.');
+        $talking = Db::val("SELECT 1 FROM sms_messages WHERE phone = ? AND direction = 'inbound' AND created_at > UTC_TIMESTAMP() - INTERVAL 24 HOUR LIMIT 1", [$phone]);
+        if (($h < 9 || $h >= 21) && !$talking) {
+            throw new \InvalidArgumentException('Outside 9 a.m.-9 p.m. Detroit time you can only answer someone who texted in the last 24 hours.');
         }
         $res = Telnyx::send($phone, $text);
         Db::run("INSERT INTO sms_messages (phone, direction, body, status, telnyx_id, from_number, user_id, created_at) VALUES (?, 'outbound', ?, 'sent', ?, ?, ?, UTC_TIMESTAMP())",

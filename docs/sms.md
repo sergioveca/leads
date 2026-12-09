@@ -55,7 +55,7 @@ keeps posting the Slack cards and its own campaigns keep working. Later, when Le
 
 Replies show on `/sms` (Replies / Unread) and on the lead's timeline; the thread page links to **New Podio Seller**,
 which now reads the thread from Leads first (the SMS app bridge is the fallback for older texts). A typed reply on the
-thread page is sent right away (9 a.m.–9 p.m. only).
+thread page is sent right away: any time when the seller texted in the last 24 hours (answering them), otherwise 9 a.m.–9 p.m. Test texts (SMS page) go out any time.
 
 ## Follow-ups for past CSV campaigns (v1.15)
 
