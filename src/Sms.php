@@ -600,7 +600,8 @@ final class Sms
                 Db::run("INSERT INTO lead_events (parcel_id, kind, body, created_at) VALUES (?, 'note', ?, UTC_TIMESTAMP())",
                     [$t['parcel_id'], mb_substr('Text from ' . sprintf('(%s) %s-%s', substr($phone, 0, 3), substr($phone, 3, 3), substr($phone, 6)) . ': ' . $text, 0, 5000)]);
             }
-            if (!in_array($word, self::STOP_WORDS, true)) {
+            if (!in_array($word, self::STOP_WORDS, true) && self::textedByLeads($phone)) {
+                // one Slack card per reply: Leads' card for numbers Leads texted (the SMS app's card for its own CSV numbers)
                 self::replyCard($phone, $text, $t ?: []);
             }
             return;
@@ -645,6 +646,11 @@ final class Sms
         if ($url === '' || !$w || $w['forwarded_at'] !== null) {
             return null;
         }
+        if (self::keepFromSmsApp((string)$w['body'])) {
+            // a reply to a text Leads sent: Leads posts the Slack card; forwarding would make the SMS app post a second one
+            Db::run('UPDATE sms_webhooks SET forward_status = 204, forwarded_at = UTC_TIMESTAMP() WHERE id = ?', [$id]);
+            return 204;
+        }
         $h = json_decode((string)$w['headers'], true) ?: [];
         $headers = ['Content-Type: application/json', 'X-Forwarded-By: leads.4-return.com'];
         foreach (['telnyx-signature-ed25519', 'telnyx-timestamp'] as $k) {
@@ -661,6 +667,24 @@ final class Sms
         Db::run('UPDATE sms_webhooks SET forward_status = ?, forward_tries = forward_tries + 1, forwarded_at = IF(? BETWEEN 200 AND 299, UTC_TIMESTAMP(), NULL) WHERE id = ?',
             [$status, $status, $id]);
         return $status;
+    }
+
+    /** True when Leads itself has texted this number (then Leads owns the conversation and its Slack card). */
+    public static function textedByLeads(string $phone10): bool
+    {
+        return (bool)Db::val("SELECT 1 FROM sms_messages WHERE phone = ? AND direction = 'outbound' LIMIT 1", [$phone10]);
+    }
+
+    /** An inbound text (not STOP/START) from a number Leads texted: not forwarded, so the SMS app posts no duplicate card. */
+    public static function keepFromSmsApp(string $raw): bool
+    {
+        $d = json_decode($raw, true)['data'] ?? [];
+        if (($d['event_type'] ?? '') !== 'message.received') {
+            return false;
+        }
+        $phone = Telnyx::phone10((string)($d['payload']['from']['phone_number'] ?? ''));
+        $word = strtoupper(trim((string)preg_replace('/[^A-Za-z ]/', '', (string)($d['payload']['text'] ?? ''))));
+        return strlen($phone) === 10 && !in_array($word, array_merge(self::STOP_WORDS, self::START_WORDS), true) && self::textedByLeads($phone);
     }
 
     /** Cron: retries forwards that failed (or never ran) in the last 24 hours, up to 10 tries each. */

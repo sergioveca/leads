@@ -163,6 +163,7 @@ $card = Sms::replyCard('3135559001', '$250,000', (array)Db::one("SELECT * FROM s
 $cardJson = (string)json_encode($card);
 check(stripos($cardJson, 'main') !== false && str_contains($cardJson, 'New Podio Seller') && str_contains($cardJson, 'Open lead') && str_contains($cardJson, '250,000'),
     'reply card: names the property, quotes the reply, has the Podio / lead buttons: ' . mb_substr($cardJson, 0, 300));
+$rx = static fn(string $from, string $text): string => (string)json_encode(['data' => ['event_type' => 'message.received', 'payload' => ['text' => $text, 'from' => ['phone_number' => "+1$from"]]]]);check(!Sms::keepFromSmsApp($rx('3135550000', 'Yes')) && !Sms::keepFromSmsApp($rx('3135559001', 'STOP')) && Sms::keepFromSmsApp($rx('3135559001', 'Yes')) === Sms::textedByLeads('3135559001'),    'one Slack card: replies to Leads texts stay in Leads, SMS-app numbers and STOP still forwarded');
 $inbound = static fn(string $from, string $text, string $id): string => $event('message.received', ['id' => "in-$id", 'text' => $text,
     'from' => ['phone_number' => "+1$from"], 'to' => [['phone_number' => '+13135145008']]], "ev-$id");
 $body = $inbound('3135559001', 'Yes, how much would you offer?', '1');
