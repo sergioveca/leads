@@ -91,6 +91,18 @@ final class DetroitSignals
                 'where' => "request_type = 'Tall Grass and Weeds' AND created_at >= DATE '$y2' AND address_id > 0",
                 'group' => 'address_id', 'stats' => ['n' => ['count', 'ObjectId'], 'last' => ['max', 'created_at']],
             ],
+            // City board-ups (property stabilization program): the city secured an open, vacant house. Same motivator as the 311
+            // open / vacant reports; contracted ones are boarded now, completed ones count for 3 years.
+            'detroit_boardup_done' => [
+                'service' => 'city_completed_property_stabilizations', 'type' => 'vacant_report', 'source' => 'Detroit city board-ups (completed)', 'ref' => 'board_up_done', 'creates' => true,
+                'where' => "board_up_work_completed_date >= DATE '$y3' AND parcel_id IS NOT NULL",
+                'stats' => ['n' => ['count', 'ObjectId'], 'last' => ['max', 'board_up_work_completed_date']],
+            ],
+            'detroit_boardup_contracted' => [
+                'service' => 'city_contracted_property_stabilizations', 'type' => 'vacant_report', 'source' => 'Detroit city board-ups (contracted)', 'ref' => 'board_up_contracted', 'creates' => true,
+                'where' => 'parcel_id IS NOT NULL',
+                'stats' => ['n' => ['count', 'ObjectId']],
+            ],
             // Taxable parcels whose owner of record is an estate / heirs (the "Owner is an estate" motivator), even with no other signal.
             'detroit_estate_owner' => [
                 'service' => 'parcel_file_current', 'type' => 'estate_record', 'source' => 'Detroit parcel file (estate owner)', 'creates' => true,

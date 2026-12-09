@@ -69,7 +69,7 @@ final class Motivators
                 'sql' => $sig('vacant')],
             'demolition' => ['label' => 'Demolition list', 'group' => 'distress', 'hint' => 'In the city demolition pipeline or under contract',
                 'sql' => $sig('demolition')],
-            'vacant_report' => ['label' => 'Reported open / vacant (311)', 'group' => 'distress', 'hint' => 'Improve Detroit reports in the last 3 years: reboard request or running water in a vacant house',
+            'vacant_report' => ['label' => 'Reported open / vacant (311)', 'group' => 'distress', 'hint' => 'Improve Detroit reports in the last 3 years (reboard request or running water in a vacant house), or a city board-up of the house',
                 'sql' => $sig('vacant_report')],
             'neglect' => ['label' => 'Tall grass complaints (311)', 'group' => 'distress', 'hint' => 'Improve Detroit tall grass / weeds reports in the last 2 years',
                 'sql' => $sig('neglect')],

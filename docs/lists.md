@@ -33,6 +33,7 @@ and exports. `tests/smoke.php` checks that the two agree.
 | Owner is an estate / heirs | Owner of record reads "ESTATE OF", "HEIRS", "DECEASED", "(ESTATE)". Since v1.14 every taxable Detroit parcel with such an owner is a lead (`parcel_file_current`) | +15 |
 | Tried to sell (failed pre-sale inspection) | Detroit `bseed_presale_inspections`, result FAIL, 2 years (v1.14) | +15 |
 | Reported open / vacant (311) | Improve Detroit (`improve_detroit`) "Reboard House Request" + "Investigate Running Water Vacant Property", 3 years, address id → parcel via `Base_Units_Addresses` (v1.14) | +10 |
+| (same motivator) | City board-ups: `city_completed_property_stabilizations` (completed in the last 3 years) + `city_contracted_property_stabilizations` (boarded now): the city secured an open, vacant house (v1.18.3) | +10 |
 | Tall grass complaints (311) | Improve Detroit "Tall Grass and Weeds", 2 years (v1.14). Modifier only: creates no lead, not counted in "stacked" | +5 |
 | Absentee, out of state, owned 20+ years, individual / company | Detroit parcel file | +10, +5, +5, company −10 |
 | Equity 50%+, free and clear | DealMachine (after skip trace) | +10, +5 |
