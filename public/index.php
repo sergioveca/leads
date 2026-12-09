@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 use Leads\Auth;
 use Leads\Campaigns;
-use LeadsDealMachine;
+use Leads\DealMachine;
 use Leads\Db;
 use Leads\Env;
 use Leads\Jobs;

@@ -47,7 +47,7 @@ final class DetroitParcels
             Db::run(
                 'UPDATE properties SET address = IF(? <> \'\', ?, address), zip = ?, owner1 = ?, owner2 = ?, mail_address = ?, mail_city = ?, mail_state = ?, mail_zip = ?,
                  property_class = ?, tax_status = ?, assessed_value = ?, taxable_value = ?, year_built = ?, building_sqft = ?, sale_date = ?, sale_price = ?,
-                 is_absentee = ?, is_out_of_state = ?, is_entity = ?, is_excluded = IF(dm_listed = 1, 1, ?), exclude_reason = IF(dm_listed = 1, 'Listed for sale (DealMachine)', ?), parcel_synced_at = ?, needs_score = 1, updated_at = ?
+                 is_absentee = ?, is_out_of_state = ?, is_entity = ?, is_excluded = IF(dm_listed = 1, 1, ?), exclude_reason = IF(dm_listed = 1, \'Listed for sale (DealMachine)\', ?), parcel_synced_at = ?, needs_score = 1, updated_at = ?
                  WHERE parcel_id = ?',
                 [
                     $addr, $addr, self::clean($a['zip_code'] ?? '') ?: null, $owner1 ?: null, self::clean($a['taxpayer_2'] ?? '') ?: null,
