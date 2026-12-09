@@ -305,6 +305,89 @@ final class Sms
         }
     }
 
+    // ------------------------------------------------------------------ always-on sender (like the SMS app's loop)
+    // Leads is PHP on IIS: nothing runs between requests. The sender is a chain of web requests to /sms/worker:
+    // each one sends for ~45 s (with the pauses above), then calls the next one. The 10-minute cron restarts
+    // the chain if it stops (Jobs: sms_worker). One sender at a time (lock leads_sms_worker).
+
+    /** Secret for /sms/worker, derived from server secrets (no extra .env line). */
+    public static function workerToken(): string
+    {
+        return hash_hmac('sha256', 'leads-sms-worker', (string)Env::get('TELNYX_API_KEY', '') . '|' . (string)Env::get('DB_PASSWORD', ''));
+    }
+
+    /** Should the sender keep going: sending on and inside the window. */
+    public static function workerShouldRun(): bool
+    {
+        return self::setting('sms_enabled') === '1' && self::inWindow() && (Telnyx::configured() || Telnyx::$fake !== null);
+    }
+
+    /** Seconds since the sender's last heartbeat (null = never ran). */
+    public static function workerAge(): ?int
+    {
+        $beat = Db::setting('sms_worker_beat');
+        return $beat ? max(0, time() - (int)strtotime($beat . ' UTC')) : null;
+    }
+
+    /** One link of the chain: sends until $deadline, then starts the next link if sending should go on. */
+    public static function workerTick(float $deadline, bool $chain = true): string
+    {
+        if ((int)Db::val("SELECT GET_LOCK('leads_sms_worker', 0)") !== 1) {
+            return 'another sender is running';
+        }
+        $start = self::sentToday();
+        try {
+            while (microtime(true) < $deadline - 1) {
+                Db::setSetting('sms_worker_beat', gmdate('Y-m-d H:i:s'));
+                if (!self::workerShouldRun()) {
+                    break;
+                }
+                $before = self::sentToday();
+                self::dispatch($deadline);
+                if (self::sentToday() === $before) {
+                    // nothing went out (nothing due, cap, or waiting out a pause): look again shortly
+                    sleep((int)max(1, min(10, $deadline - microtime(true) - 1)));
+                }
+            }
+        } finally {
+            Db::val("SELECT RELEASE_LOCK('leads_sms_worker')");
+        }
+        $sent = self::sentToday() - $start;
+        $go = self::workerShouldRun();
+        if ($go && $chain) {
+            self::kickWorker();
+        }
+        return "sent $sent" . ($go ? ($chain ? ', next run started' : '') : ', stopped (sending off or outside the window)');
+    }
+
+    /** Starts a sender run (fire and forget): a request to /sms/worker that we don't wait for. */
+    public static function kickWorker(): void
+    {
+        if (Telnyx::$fake !== null) {
+            return;
+        }
+        $url = rtrim((string)Env::get('APP_URL', 'https://leads.4-return.com'), '/') . '/sms/worker';
+        try {
+            Http::request('POST', $url, ['X-Leads-Worker: ' . self::workerToken(), 'Content-Length: 0'], '', 1);
+        } catch (\Throwable) {
+            // timed out on purpose: the run goes on without us
+        }
+    }
+
+    /** Cron watchdog: restarts the sender if it should be running and has been quiet for 2+ minutes. */
+    public static function workerWatchdog(): string
+    {
+        if (!self::workerShouldRun()) {
+            return 'not needed (sending off or outside the window)';
+        }
+        $age = self::workerAge();
+        if ($age !== null && $age < 120) {
+            return "running (last beat {$age}s ago)";
+        }
+        self::kickWorker();
+        return 'restarted the sender' . ($age !== null ? " (quiet for {$age}s)" : '');
+    }
+
     private static function dispatchLocked(float $deadline): string
     {
         if (self::setting('sms_enabled') !== '1') {
@@ -350,6 +433,21 @@ final class Sms
                 self::stop($t['phone'], 'sequence_done', 'done');
                 continue;
             }
+            if ($gapMax > 0 && Telnyx::$fake === null) {
+                $wait = (float)(Db::setting('sms_next_send_at') ?: 0) - microtime(true);
+                if ($wait > 0) {
+                    if (microtime(true) + $wait > $deadline) {
+                        break; // the pause runs past this run: the next run sends it
+                    }
+                    usleep((int)($wait * 1e6));
+                }
+                // a reply, STOP or Podio push may have come in during the pause
+                if (($why = self::blocker($t)) !== null) {
+                    self::stop($t['phone'], $why, $why === 'reply' ? 'replied' : 'stopped');
+                    $stopped++;
+                    continue;
+                }
+            }
             $text = self::render($step, $t);
             try {
                 $res = Telnyx::send($t['phone'], $text);
@@ -383,12 +481,9 @@ final class Sms
             $follow += $step > 0 ? 1 : 0;
             if (Telnyx::$fake === null) {
                 if ($gapMax > 0) {
-                    // the SMS app's rhythm: a random pause between texts; stop before the deadline, the next run goes on
-                    $wait = random_int($gapMin, $gapMax);
-                    if (microtime(true) + $wait > $deadline) {
-                        break;
-                    }
-                    sleep($wait);
+                    // the SMS app's rhythm: the next text may only go out after a random pause; stored, so it holds
+                    // across runs (the next run waits out the rest of the pause before its first text)
+                    Db::setSetting('sms_next_send_at', (string)(microtime(true) + random_int($gapMin, $gapMax)));
                 } else {
                     usleep(300000); // ~3 a second: under Telnyx's 10/s and AT&T's 240/min
                 }

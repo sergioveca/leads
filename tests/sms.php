@@ -207,6 +207,13 @@ $r = Sms::startCampaign((int)$draft['id'], $admin, 'https://leads.test');
 check($r['queued'] === 2 && Sms::autoDraft() === null, 'approve: 2 numbers queued');
 Db::setSetting('sms_auto_approval', '0');
 
+// ---------------------------------------------------------------- always-on sender
+check(strlen(Sms::workerToken()) === 64 && Sms::workerToken() === Sms::workerToken(), 'sender token is stable');
+Db::setSetting('sms_enabled', '0');
+check(str_contains(Sms::workerWatchdog(), 'not needed'), 'watchdog: no sender while sending is off');
+check(str_contains(Sms::workerTick(microtime(true) + 3, false), 'stopped') && Sms::workerAge() !== null, 'sender stops when sending is off, heartbeat recorded');
+Db::setSetting('sms_enabled', '1');
+
 // ---------------------------------------------------------------- follow-ups for numbers the SMS app texted (CSV campaign)
 Db::run("INSERT INTO properties (parcel_id, workspace_id, municipality, address, owner1, first_seen_at, updated_at) VALUES ('S-IMP.', 1, 'DETROIT', '77 IMPORT ST', 'PERSON, A', UTC_TIMESTAMP(), UTC_TIMESTAMP())");
 Db::run("INSERT INTO campaigns (workspace_id, name, status, sms_mode, source, properties, numbers, created_at, sent_at) VALUES (1, 'S-IMPORT', 'sent', 'csv', 'test', 1, 4, UTC_TIMESTAMP() - INTERVAL 14 DAY, UTC_TIMESTAMP() - INTERVAL 14 DAY)");

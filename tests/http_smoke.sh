@@ -131,6 +131,8 @@ page "/sms/thread?phone=3135550001" "Conversation"
 HOOK=$(curl -sS -w ' %{http_code}' -H 'Content-Type: application/json' --data '{"data":{"event_type":"message.received","id":"ci-1","payload":{"text":"hi","from":{"phone_number":"+13135550001"}}}}' "$BASE/telnyx/webhook")
 if [ "$HOOK" = '{"ok":true} 200' ]; then echo "ok   POST /telnyx/webhook"; else echo "FAIL /telnyx/webhook: $HOOK"; fails=$((fails+1)); fi
 page /sms "bad signature"
+WK=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'X-Leads-Worker: wrong' "$BASE/sms/worker")
+if [ "$WK" = '403' ]; then echo "ok   POST /sms/worker without the token: 403"; else echo "FAIL /sms/worker: $WK"; fails=$((fails+1)); fi
 
 rm -f "$JAR" "$JAR.csv"
 [ $fails -eq 0 ] && echo "All HTTP checks passed" || { echo "$fails HTTP check(s) FAILED"; exit 1; }

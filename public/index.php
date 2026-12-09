@@ -124,6 +124,22 @@ if ($path === '/telnyx/webhook') {
     exit;
 }
 
+// Always-on SMS sender: a chain of requests, each sending ~45 s then starting the next (Sms::workerTick).
+if ($path === '/sms/worker') {
+    if ($method !== 'POST' || !hash_equals(\Leads\Sms::workerToken(), (string)($_SERVER['HTTP_X_LEADS_WORKER'] ?? ''))) {
+        http_response_code(403);
+        exit;
+    }
+    ignore_user_abort(true); // the caller hangs up after 1 s on purpose
+    @set_time_limit(70);
+    try {
+        echo \Leads\Sms::workerTick(microtime(true) + 45);
+    } catch (\Throwable $e) {
+        \Leads\Log::error('sms worker: ' . $e->getMessage());
+    }
+    exit;
+}
+
 // ---------------------------------------------------------------- web app
 Auth::start();
 
@@ -550,6 +566,7 @@ switch (true) {
         $was = \Leads\Sms::setting('sms_enabled');
         \Leads\Sms::saveSettings($_POST);
         Auth::audit('sms_settings', 'sending ' . (\Leads\Sms::setting('sms_enabled') === '1' ? 'on' : 'off') . ', auto ' . (\Leads\Sms::setting('sms_auto') === '1' ? 'on' : 'off'));
+        \Leads\Sms::workerWatchdog(); // turning sending on starts the sender right away
         View::flash('SMS settings saved.' . ($was !== \Leads\Sms::setting('sms_enabled') ? ' Sending is now ' . (\Leads\Sms::setting('sms_enabled') === '1' ? 'ON.' : 'OFF.') : ''));
         View::redirect('/sms');
 
@@ -562,6 +579,7 @@ switch (true) {
             View::redirect('/sms');
         }
         $r = \Leads\Sms::startCampaign($cid, $user, $baseUrl);
+        \Leads\Sms::workerWatchdog();
         Auth::audit('sms_auto_approved', "campaign $cid: {$r['queued']} queued");
         View::flash("Approved: {$r['queued']} numbers queued for today.");
         View::redirect('/sms');

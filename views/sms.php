@@ -30,6 +30,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
       <dt>Queue</dt><dd><?= number_format($stats['due_now']) ?> due now · <?= number_format($stats['queued']) ?> numbers in sequence (<?= number_format($stats['queued_first']) ?> waiting for their first text)</dd>
       <dt>Webhooks</dt><dd><?= number_format($stats['webhooks_24h']) ?> in 24 h<?= $stats['unverified_24h'] ? ' · <span class="status-error">' . number_format($stats['unverified_24h']) . ' with a bad signature (forwarded, not applied)</span>' : '' ?>
         <?= $stats['forward_waiting'] ? ' · <span class="status-error">' . number_format($stats['forward_waiting']) . ' waiting to be forwarded</span>' : '' ?></dd>
+      <dt>Sender</dt><dd class="small"><?php $age = \Leads\Sms::workerAge(); if ($age !== null && $age < 120): ?><span class="status-ok">running</span> · last beat <?= (int)$age ?> s ago<?php elseif ($on && $inWindow): ?><span class="status-error">starting</span> (the 10-minute task restarts it)<?php else: ?><span class="mute">idle (sending off or outside the window)</span><?php endif; ?></dd>
       <dt>Last send run</dt><dd class="small"><?= $job ? e(when($job['last_started_at'])) . ' · <span class="status-' . e($job['status']) . '">' . e((string)$job['message']) . '</span>' : '<span class="mute">not run yet</span>' ?></dd>
     </dl>
   </div>
@@ -126,7 +127,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
           <label>Max per run<input type="number" name="sms_max_per_run" min="1" max="300" value="<?= e($settings['sms_max_per_run']) ?>"></label></p>
         <p class="filters"><label>Pause between texts (seconds): from<input type="number" name="sms_gap_min" min="0" max="120" value="<?= e($settings['sms_gap_min']) ?>" style="width:70px"></label>
           <label>to<input type="number" name="sms_gap_max" min="0" max="300" value="<?= e($settings['sms_gap_max']) ?>" style="width:70px"></label>
-          <span class="mute small">Random pause, like the SMS app (5–35 s ≈ 3 texts a minute). Needs the every-minute task bin/sms.php; 0–0 = no pause.</span></p>
+          <span class="mute small">Random pause, like the SMS app (5–35 s ≈ 3 texts a minute). Sent by Leads' always-on sender; 0–0 = no pause.</span></p>
         <p><label><input type="checkbox" name="sms_pace" value="1" <?= $settings['sms_pace'] === '1' ? 'checked' : '' ?>> Spread the day's texts evenly over the window</label></p>
         <p class="mute small">T-Mobile allows the whole Vecanet 10DLC brand 2,000 texts a day (every client and number together).</p>
         <p class="filters"><label>Follow-ups after (days)<input type="text" name="sms_followup_days" value="<?= e($settings['sms_followup_days']) ?>" style="width:90px"></label>

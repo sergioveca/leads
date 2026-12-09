@@ -32,10 +32,15 @@ keeps posting the Slack cards and its own campaigns keep working. Later, when Le
    (default Mon–Fri 9:00–17:00 Detroit time, Home Detroit's hours), follow-ups first, paced so the day's queue spreads over the window
    (`ceil(due / runs left)`, max per run), ~3 texts a second, and never more than the daily cap.
    **Since v1.15: the SMS app's rhythm.** A random pause between texts (`sms_gap_min`–`sms_gap_max`, default 5–35 s,
-   measured from the SMS app's campaign 213 report: median 20 s), so about 3 texts a minute. `bin/sms.php` runs every
-   minute (Plesk scheduled task, cron `* * * * *`) and sends with those pauses for 55 s; the 10-minute cron step does the
-   same within its time. A database lock (`leads_sms_dispatch`) keeps them from overlapping. Pause 0–0 = the old
-   behaviour above.
+   measured from the SMS app's campaign 213 report: median 20 s), so about 3 texts a minute. The pause is stored
+   (`sms_next_send_at`), so it holds across runs, and the stop rules are checked again right before each text.
+   **Always-on sender (v1.15.1)**, like the SMS app's loop: a chain of `POST /sms/worker` requests (header
+   `X-Leads-Worker`, token derived from server secrets). Each sends for ~45 s, then starts the next and hangs up.
+   It runs while sending is on and inside the window; the 10-minute cron (`sms_worker` job) restarts it if it has
+   been quiet for 2 minutes, and sends itself only while the sender isn't running. Saving settings or approving a
+   batch starts it at once. `/sms` shows "Sender: running · last beat N s ago". Locks `leads_sms_worker` and
+   `leads_sms_dispatch` keep a single sender. `bin/sms.php` (every minute) is an optional fallback. Pause 0–0 = the
+   old behaviour above.
 3. Sequence (editable on `/sms`): day 0, then follow-ups 3, 7 and 14 days after the first text (moved to the next
    sending slot when they land outside the window):
    - "Hey it's Ron with Home Detroit, would you consider an offer on {address} if price and terms made sense?"

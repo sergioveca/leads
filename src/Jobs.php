@@ -48,7 +48,13 @@ final class Jobs
             return ['Another run is in progress; skipped.'];
         }
         // SMS first, so texts keep their pace whatever the data jobs do (Sms: sending window, daily cap, kill switch)
-        $this->step('sms_send', fn() => Sms::dispatch(microtime(true) + min(100, $this->left() - 25)), 30);
+        // the always-on sender (/sms/worker chain) does the sending; this restarts it if it stopped, and sends
+        // itself only while the sender is not running (first minutes, or if the web chain can't run)
+        $this->step('sms_worker', fn() => Sms::workerWatchdog(), 5);
+        $age = Sms::workerAge();
+        if ($age === null || $age >= 120) {
+            $this->step('sms_send', fn() => Sms::dispatch(microtime(true) + min(100, $this->left() - 25)), 30);
+        }
         $this->step('sms_import', fn() => Sms::processImports(microtime(true) + max(5, min(90, $this->left() - 40))), 30);
         $this->every('sms_forward_retry', 240, fn() => Sms::retryForwards(microtime(true) + 20), 25);
         $this->every('sms_checks', 3600, fn() => Sms::checks(), 10);
