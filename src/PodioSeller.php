@@ -279,10 +279,7 @@ final class PodioSeller
         Sms::stop($phone, 'podio'); // no more automatic follow-ups for this seller
         if (Sms::textedByLeads($phone)) {
             // Leads posted this seller's Slack card: the note goes into that card's thread (never a loose message)
-            $ts = (string)Db::val('SELECT slack_ts FROM sms_threads WHERE phone = ?', [$phone]);
-            if ($ts !== '') {
-                Slack::post(['text' => ':white_check_mark: In Podio: <' . $s['link'] . '|Seller Lead> for ' . trim((string)$d['name'])], $ts);
-            }
+            self::slackNote($phone, $s['link'], (string)$d['name']);
         } else {
             self::notifySms($phone, $s['link'], (string)$d['name']); // the SMS app's card: it posts into its own thread
         }
@@ -304,6 +301,13 @@ final class PodioSeller
             return $local;
         }
         return Sms::bridgeMessages($phone10) ?? [];
+    }
+
+    /** "In Podio" as a reply in the thread of the seller's Slack card posted by Leads (nothing when there is no card ts). */
+    public static function slackNote(string $phone10, string $url, string $name): bool
+    {
+        $ts = (string)Db::val('SELECT slack_ts FROM sms_threads WHERE phone = ?', [$phone10]);
+        return $ts !== '' && Slack::post(['text' => ':white_check_mark: In Podio: <' . $url . '|Seller Lead> for ' . trim($name)], $ts) !== null;
     }
 
     /** Tells the SMS app, which posts "In Podio" into the Slack thread (best effort; the SMS app may not support it yet). */

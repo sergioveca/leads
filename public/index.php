@@ -1012,8 +1012,15 @@ switch (true) {
             echo json_encode(['error' => 'no reply from that number']);
             exit;
         }
-        $card = Sms::replyCard($phone, (string)$in['body'], (array)Db::one('SELECT * FROM sms_threads WHERE phone = ?', [$phone]));
-        echo json_encode(['posted' => true, 'has_property' => str_contains((string)json_encode($card), 'Property:*')]);
+        $card = empty($_POST['note_only']) ? Sms::replyCard($phone, (string)$in['body'], (array)Db::one('SELECT * FROM sms_threads WHERE phone = ?', [$phone])) : null;
+        // already in Podio: the "In Podio" note goes into the (new) card's thread
+        $push = Db::one('SELECT seller_url FROM podio_pushes WHERE phone = ? ORDER BY id DESC LIMIT 1', [$phone]);
+        $note = false;
+        if ($push) {
+            $props = \Leads\PodioSeller::properties($phone);
+            $note = \Leads\PodioSeller::slackNote($phone, (string)$push['seller_url'], trim((string)($props[0]['full_name'] ?? '')));
+        }
+        echo json_encode(['posted' => $card !== null, 'has_property' => str_contains((string)json_encode($card), 'Property:*'), 'in_podio' => (bool)$push, 'note_posted' => $note]);
         exit;
 
     case $path === '/admin/dm-usage.json':
