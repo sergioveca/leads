@@ -943,6 +943,31 @@ switch (true) {
         }
         exit;
 
+    case $path === '/admin/dm-probe.json':
+        // one already-traced Detroit lead re-enriched by APN (repeats are free), with and without the listing / type fields
+        Auth::require(true);
+        header('Content-Type: application/json');
+        try {
+            [$key] = SkipTrace::keyFor(null);
+            $pid = (string)Db::val("SELECT parcel_id FROM properties WHERE dm_matched = 1 AND county = 'WAYNE' AND municipality = 'DETROIT' ORDER BY traced_at DESC LIMIT 1");
+            $body = DealMachine::apnPayload([$pid], 'owners', DealMachine::WAYNE_FIPS);
+            $out = ['parcel' => $pid];
+            foreach (['default' => null, 'fields' => ['market_status', 'property_type', 'num_units', 'mls_current_listing_price', 'mls_days_on_market', 'estimated_value', 'phones', 'full_name']] as $k => $fields) {
+                $b = $body + ($fields ? ['fields' => $fields] : []);
+                $r = eadshttp::request('post', dealmachine::base() . '/enrichment/apn', ['Authorization: Bearer ' . $key, 'Content-Type: application/json', 'Accept: application/json'], json_encode($b), 60);
+                $j = json_decode($r['body'], true);
+                $d = $j['data'][0] ?? [];
+                $out[$k] = ['status' => $r['status'], 'credits' => $j['credits'] ?? null, 'keys' => array_keys($d),
+                    'market_status' => $d['market_status'] ?? null, 'property_type' => $d['property_type'] ?? null, 'num_units' => $d['num_units'] ?? null,
+                    'mls' => [$d['mls_current_listing_price'] ?? null, $d['mls_days_on_market'] ?? null], 'contacts' => count($d['contacts'] ?? []),
+                    'error' => $r['status'] >= 400 ? substr($r['body'], 0, 300) : null];
+            }
+            echo json_encode($out, JSON_UNESCAPED_SLASHES);
+        } catch (Throwable $e) {
+            echo json_encode(['error' => $e->getMessage()]);
+        }
+        exit;
+
     case $path === '/admin/run.json' && $method === 'POST':
         // one ~50 s round of jobs; the Admin page calls this repeatedly until `pending` is empty
         Auth::require(true);
