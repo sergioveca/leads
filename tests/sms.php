@@ -362,14 +362,14 @@ Tracerfy::$fake = static function (string $method, string $path, $fields) use (&
     }
     if (str_starts_with($path, '/queue/77')) {
         return ['status' => 200, 'body' => [['address' => '910 Tracer Street', 'city' => 'DEARBORN', 'state' => 'MI', 'first_name' => 'Tia', 'last_name' => 'Owner',
-            'mail_address' => '1 Elsewhere Rd', 'mail_city' => 'Detroit', 'mail_state' => 'MI', 'primary_phone' => '3135559102', 'primary_phone_type' => 'Landline',
-            'mobile_1' => '3135559101', 'mobile_2' => '(313) 555-9103', 'mobile_3' => '', 'landline_1' => '3135559102', 'landline_2' => '']]];
+            'mail_address' => '1 Elsewhere Rd', 'mail_city' => 'Detroit', 'mail_state' => 'MI', 'primary_phone' => '3135558102', 'primary_phone_type' => 'Landline',
+            'mobile_1' => '3135558101', 'mobile_2' => '(313) 555-8103', 'mobile_3' => '', 'landline_1' => '3135558102', 'landline_2' => '']]];
     }
     if ($method === 'DNC') {
         return ['status' => 200, 'body' => ['data' => [
-            ['input' => ['number' => '3135559101'], 'matched' => true, 'do_not_call' => false, 'phone_type' => 'wireless'],
-            ['input' => ['number' => '3135559103'], 'matched' => true, 'do_not_call' => true, 'phone_type' => 'wireless'],
-            ['input' => ['number' => '3135559102'], 'matched' => true, 'do_not_call' => false, 'phone_type' => 'landline'],
+            ['input' => ['number' => '3135558101'], 'matched' => true, 'do_not_call' => false, 'phone_type' => 'wireless'],
+            ['input' => ['number' => '3135558103'], 'matched' => true, 'do_not_call' => true, 'phone_type' => 'wireless'],
+            ['input' => ['number' => '3135558102'], 'matched' => true, 'do_not_call' => false, 'phone_type' => 'landline'],
         ]]];
     }
     return ['status' => 404, 'body' => ['error' => 'no such fake']];
@@ -379,7 +379,7 @@ foreach (['S-T1.' => '910 TRACER ST', 'S-T2.' => '920 TRACER ST', 'S-T3.' => '93
              VALUES (?, 1, 'WAYNE', 'DEARBORN', ?, '48126', 'OWNER, TIA', 0, 95, 0, 'new', ?, 0, ?, ?)", [$pid, $street, $now, $now, $now]);
 }
 Db::run("INSERT INTO contacts (parcel_id, dm_person_id, full_name, contact_type, created_at) VALUES ('S-T3.', 'dm-t3', 'TIA OWNER', 'owner', ?)", [$now]);
-Db::run("INSERT INTO phones (contact_id, number, phone_type, is_dnc) VALUES (?, '3135559109', 'wireless', 0)", [(int)Db::pdo()->lastInsertId()]);
+Db::run("INSERT INTO phones (contact_id, number, phone_type, is_dnc) VALUES (?, '3135558109', 'wireless', 0)", [(int)Db::pdo()->lastInsertId()]);
 check(Tracerfy::splitName('SMITH, JOHN A') === ['John', 'Smith'] && Tracerfy::splitName('JOHN A SMITH ETAL') === ['John', 'Smith']
     && Tracerfy::norm('11986 West Outer Drive') === Tracerfy::norm('11986 W OUTER DR'), 'tracerfy: owner names and addresses normalized');
 check(Tracerfy::tick() === 'idle' && $tfCalls === [], 'tracerfy: nothing is sent without an approved job');
@@ -396,10 +396,10 @@ Tracerfy::tick();
 $j = Db::one('SELECT * FROM tracerfy_jobs WHERE id = ?', [$job['id']]);
 $ph = array_column(Db::all("SELECT ph.number, ph.is_dnc FROM phones ph JOIN contacts c ON c.id = ph.contact_id WHERE c.parcel_id = 'S-T1.'"), 'is_dnc', 'number');
 check($j['status'] === 'done' && (int)$j['matched'] === 1 && (int)$j['mobiles'] === 1 && abs((float)$j['cost'] - 0.04) < 0.001
-    && (int)$ph['3135559101'] === 0 && (int)$ph['3135559103'] === 1 && count($ph) === 3
+    && (int)$ph['3135558101'] === 0 && (int)$ph['3135558103'] === 1 && count($ph) === 3
     && (int)Db::val("SELECT tf_matched FROM properties WHERE parcel_id = 'S-T1.'") === 1 && (int)Db::val("SELECT tf_matched FROM properties WHERE parcel_id = 'S-T2.'") === 0,
     'tracerfy import: owner and phones stored, DNC number stays blocked, 1 textable mobile, $0.04: ' . json_encode($j['message']));
-check(in_array('S-T1.', array_column(\Leads\SmsPlanner::tracedLeads(), 'parcel_id'), true), 'tracerfy: the new mobile goes to the planner as an already-traced lead: ' . json_encode([Db::all("SELECT ph.number, ph.phone_type, ph.is_dnc, c.dm_person_id FROM phones ph JOIN contacts c ON c.id = ph.contact_id WHERE c.parcel_id = 'S-T1.'"), Db::one("SELECT status, workspace_id, is_entity, score FROM properties WHERE parcel_id = 'S-T1.'"), Db::val("SELECT COUNT(*) FROM campaign_numbers WHERE phone = '3135559101' OR parcel_id = 'S-T1.'"), Db::val("SELECT COUNT(*) FROM campaign_leads WHERE parcel_id = 'S-T1.'"), Db::val("SELECT COUNT(*) FROM podio_pushes WHERE phone = '3135559101'"), count(SmsPlanner::tracedLeads())]));
+check(in_array('S-T1.', array_column(\Leads\SmsPlanner::tracedLeads(), 'parcel_id'), true), 'tracerfy: the new mobile goes to the planner as an already-traced lead');
 check(Tracerfy::candidates() === Tracerfy::candidates() && !in_array('S-T2.', array_column(Db::all('SELECT p.parcel_id FROM properties p WHERE ' . Tracerfy::where()[0], Tracerfy::where()[1]), 'parcel_id'), true),
     'tracerfy: a lead is never sent to Tracerfy twice');
 Db::run('DELETE FROM tracerfy_jobs');
