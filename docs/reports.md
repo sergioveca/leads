@@ -7,9 +7,9 @@ Admin only. Code: `src/LeadReport.php`, `src/Costs.php`, views `reports.php` and
 Home Detroit is invoiced weekly in Melio; Leads makes the PDF attachment, "Seller Leads Detail", in the same layout
 as INV-000001's attachment.
 
-- **What counts:** every Seller Lead in Home Detroit's Podio whose Lead Source is `PODIO_LEAD_SOURCE`
-  ("4Return - County Leads APP"), created Monday 00:00 – Sunday 23:59 Detroit time. Leads typed into Podio by hand
-  count too. Rate: "Home Detroit, $ per lead" on the tab ($12).
+- **What counts:** every Seller Lead in Home Detroit's Podio created by our Podio login (PODIO_USERNAME: Leads pushes and
+  leads typed in by hand), plus any other item whose Lead Source is `PODIO_LEAD_SOURCE` ("4Return - County Leads APP"),
+  created Monday 00:00 – Sunday 23:59 Detroit time. Rate: "Home Detroit, $ per lead" on the tab ($12).
 - **Billing rule:** the seller replied yes to 4Return and wasn't converted from an earlier source. Each willing contact
   counts, even when several share a property. Leads shows every lead; you untick the ones that aren't billable.
 - **Steps:** Reports › open the week › untick what isn't billable › type the invoice number › **Freeze for invoice** ›

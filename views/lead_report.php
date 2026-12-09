@@ -60,7 +60,7 @@ $period = date('M j', strtotime($week)) . ' – ' . date('M j, Y', strtotime($en
     <div><span>Rate</span><b>$<?= number_format($rate, 2) ?> per lead</b></div>
     <div><span>Total</span><b data-total>$<?= number_format($total, 2) ?></b></div>
   </div>
-  <div class="box"><b>Source:</b> Home Detroit Podio, Seller Leads app, Lead Source “<?= e((string)\Leads\Env::get('PODIO_LEAD_SOURCE', '4Return - County Leads APP')) ?>”.<br>
+  <div class="box"><b>Source:</b> Home Detroit Podio, Seller Leads app: leads added by 4Return (Lead Source “<?= e((string)\Leads\Env::get('PODIO_LEAD_SOURCE', '4Return - County Leads APP')) ?>”).<br>
     <b>Billable lead:</b> the seller replied yes to 4Return and was not previously converted. Each willing contact counts, including multiple owners on one
     property (e.g. probate heirs, divorce). Status shown is the Podio Lead Status on <?= e($frozen ? date('M j, Y', strtotime($frozen['created_at'])) : date('M j, Y')) ?>.</div>
   <?php if ($rows): ?><p class="days"><b>Leads by date added:</b> <?= e(\Leads\LeadReport::byDay($rows)) ?></p><?php endif; ?>

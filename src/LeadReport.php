@@ -78,20 +78,36 @@ final class LeadReport
                     $opt = (int)$o['id'];
                 }
             }
-            if (!$src || $opt === null) {
-                throw new \RuntimeException('Podio: the Seller Leads app has no Lead Source option "' . Env::get('PODIO_LEAD_SOURCE', '4Return - County Leads APP') . '".');
+            // every Seller Lead created by our Podio login (Leads pushes and leads typed in by hand), plus any other
+            // item with our Lead Source; merged by item id
+            $me = (int)(Podio::call('GET', '/user/status')['user']['user_id'] ?? 0);
+            $created = ['created_on' => ['from' => substr($a, 0, 10), 'to' => substr($b, 0, 10)]];
+            $queries = [];
+            if ($me > 0) {
+                $queries[] = $created + ['created_by' => [['type' => 'user', 'id' => $me]]];
+            }
+            if ($src && $opt !== null) {
+                $queries[] = $created + [(string)$src['id'] => [$opt]];
+            }
+            if (!$queries) {
+                throw new \RuntimeException('Podio: could not tell which Podio user Leads signs in as, and the Seller Leads app has no Lead Source option "'
+                    . Env::get('PODIO_LEAD_SOURCE', '4Return - County Leads APP') . '".');
             }
             $items = [];
-            for ($offset = 0; $offset < 3000; $offset += 200) {
-                $r = Podio::call('POST', '/item/app/' . $app['app_id'] . '/filter/', [
-                    'filters' => ['created_on' => ['from' => substr($a, 0, 10), 'to' => substr($b, 0, 10)], (string)$src['id'] => [$opt]],
-                    'sort_by' => 'created_on', 'sort_desc' => false, 'limit' => 200, 'offset' => $offset,
-                ]);
-                $items = array_merge($items, $r['items'] ?? []);
-                if (count($r['items'] ?? []) < 200) {
-                    break;
+            foreach ($queries as $filters) {
+                for ($offset = 0; $offset < 3000; $offset += 200) {
+                    $r = Podio::call('POST', '/item/app/' . $app['app_id'] . '/filter/', [
+                        'filters' => $filters, 'sort_by' => 'created_on', 'sort_desc' => false, 'limit' => 200, 'offset' => $offset,
+                    ]);
+                    foreach ($r['items'] ?? [] as $it) {
+                        $items[(int)$it['item_id']] = $it;
+                    }
+                    if (count($r['items'] ?? []) < 200) {
+                        break;
+                    }
                 }
             }
+            $items = array_values($items);
         }
         $phones = [];
         foreach (Db::all('SELECT seller_item_id, phone FROM podio_pushes WHERE seller_item_id IS NOT NULL') as $p) {
