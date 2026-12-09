@@ -136,6 +136,11 @@ final class SmsPlanner
     {
         $now ??= Sms::now();
         $fixed = (int)Sms::setting('sms_credits_day');
+        // a one-day boost ("YYYY-MM-DD:credits", e.g. to trace a new foreclosure list fast) replaces the budget that day only
+        $boost = explode(':', (string)Db::setting('sms_credits_boost', ''));
+        if (count($boost) === 2 && $boost[0] === $now->format('Y-m-d') && (int)$boost[1] > 0) {
+            $fixed = (int)$boost[1];
+        }
         $spentToday = self::creditsSpentToday();
         if ($fixed > 0) {
             $left = SkipTrace::monthlyCap(null) - SkipTrace::creditsUsedThisMonth();

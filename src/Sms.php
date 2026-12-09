@@ -1013,15 +1013,31 @@ final class Sms
         return (int)Db::val("SELECT COUNT(*) FROM properties p WHERE $w", $p);
     }
 
-    /** Picks $n leads: the best scores, plus sms_explore_pct % at random among the rest (to learn what works). */
+    /**
+     * Leads on a tax foreclosure list that is still pending and arrived in the last 21 days (e.g. Macomb's December
+     * notice): a race with other buyers, so the planner traces and texts them before anything else.
+     */
+    public const FRESH_LIST_SQL = "EXISTS (SELECT 1 FROM signals fs WHERE fs.parcel_id = p.parcel_id AND fs.type = 'tax_forfeiture' AND fs.active = 1
+                                    AND fs.event_date >= CURDATE() AND fs.first_seen_at >= UTC_TIMESTAMP() - INTERVAL 21 DAY)";
+
+    /** Picks $n leads: fresh foreclosure lists first, then the best scores plus sms_explore_pct % at random (to learn what works). */
     public static function pick(int $n): array
     {
         if ($n <= 0) {
             return [];
         }
         [$w, $p] = self::eligibleWhere();
+        $fresh = array_column(Db::all("SELECT p.parcel_id FROM properties p WHERE $w AND " . self::FRESH_LIST_SQL . " ORDER BY p.score DESC, p.parcel_id LIMIT " . $n, $p), 'parcel_id');
+        if (count($fresh) >= $n) {
+            return $fresh;
+        }
+        if ($fresh) {
+            $w .= ' AND p.parcel_id NOT IN (' . implode(',', array_fill(0, count($fresh), '?')) . ')';
+            $p = [...$p, ...$fresh];
+            $n -= count($fresh);
+        }
         $explore = (int)floor($n * (int)self::setting('sms_explore_pct') / 100);
-        $top = array_column(Db::all("SELECT p.parcel_id FROM properties p WHERE $w ORDER BY p.score DESC, p.parcel_id LIMIT " . ($n - $explore), $p), 'parcel_id');
+        $top = array_merge($fresh, array_column(Db::all("SELECT p.parcel_id FROM properties p WHERE $w ORDER BY p.score DESC, p.parcel_id LIMIT " . ($n - $explore), $p), 'parcel_id'));
         if ($explore > 0) {
             $not = $top ? ' AND p.parcel_id NOT IN (' . implode(',', array_fill(0, count($top), '?')) . ')' : '';
             $top = array_merge($top, array_column(Db::all("SELECT p.parcel_id FROM properties p WHERE $w$not ORDER BY RAND() LIMIT $explore", [...$p, ...$top]), 'parcel_id'));
