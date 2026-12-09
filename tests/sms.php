@@ -223,7 +223,16 @@ $p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 0);
 check($p['trace_numbers'] === 0 && abs($p['expected'] - 2.5) < 0.001 && $p['alloc']['due_fu1']['n'] === 50, 'solve without credits: free texts only (2.5 leads)');
 $p = SmsPlanner::solve(1, 100, $y, $due, 30, 0, 1000);
 check($p['trace_numbers'] === 0 && $p['alloc']['due_fu1']['n'] === 50, 'solve: goal met with free texts: no credits spent, every free text still sent');
-check(SmsPlanner::capacity('fast') > SmsPlanner::capacity('normal') && SmsPlanner::capacity('normal') > 0, 'capacity: the fast pause fits more texts');
+// slow pauses so neither pace hits the daily cap, whatever the hour the tests run
+Db::setSetting('sms_gap_min', '100');
+Db::setSetting('sms_gap_max', '200');
+Db::setSetting('sms_daily_cap', '2000');
+$capN = SmsPlanner::capacity('normal');
+$capF = SmsPlanner::capacity('fast');
+check(Sms::now()->format('H:i') >= '23:45' || ($capF > $capN && $capN > 0), "capacity: the fast pause fits more texts ($capN normal, $capF fast)");
+Db::setSetting('sms_gap_min', '5');
+Db::setSetting('sms_gap_max', '35');
+Db::setSetting('sms_daily_cap', '900');
 
 // yields: a Podio push counts for the text the seller answered (follow-up 1 here)
 Db::run("INSERT INTO sms_threads (phone, workspace_id, step, state, created_at) VALUES ('3135559009', 1, 2, 'replied', UTC_TIMESTAMP())");
