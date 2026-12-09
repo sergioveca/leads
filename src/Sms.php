@@ -267,9 +267,12 @@ final class Sms
             return 'podio';
         }
         if ($t['parcel_id']) {
-            $p = Db::one('SELECT status, exclusive_client_id FROM properties WHERE parcel_id = ?', [$t['parcel_id']]);
+            $p = Db::one('SELECT status, exclusive_client_id, dm_listed FROM properties WHERE parcel_id = ?', [$t['parcel_id']]);
             if ($p && in_array($p['status'], ['dead', 'closed'], true)) {
                 return 'lead_' . $p['status'];
+            }
+            if ($p && (int)$p['dm_listed'] === 1) {
+                return 'listed'; // listed for sale (DealMachine): Home Detroit buys off-market
             }
             if ($p && $p['exclusive_client_id'] !== null) {
                 return 'delivered';

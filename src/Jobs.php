@@ -65,6 +65,11 @@ final class Jobs
                 return ($u['plan']['name'] ?? 'plan') . ': ' . number_format((int)($u['credits']['remaining'] ?? 0)) . ' of '
                     . number_format((int)($u['credits']['included'] ?? 0)) . ' credits left, cycle ends ' . substr((string)($u['billing_cycle']['end'] ?? ''), 0, 10);
             }, 10);
+            // listed for sale or not, for leads traced before market status was asked (free repeat lookups)
+            $this->every('dm_market', 300, function () {
+                $n = SkipTrace::refreshMarket(250);
+                return $n ? "$n checked, " . (int)Db::val('SELECT COUNT(*) FROM properties WHERE dm_listed = 1') . ' listed for sale in all' : 'all checked';
+            }, 20);
         }
         $this->every('text_costs', 3600, fn() => Costs::backfillTextCosts(), 10);
         $this->step('tracerfy', fn() => Tracerfy::tick(), 20); // only approved jobs: nothing is sent without approval

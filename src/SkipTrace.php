@@ -272,6 +272,57 @@ final class SkipTrace
         return [mb_substr($street, 0, 190), mb_substr(trim((string)($r['city'] ?? '')), 0, 80) ?: null, $zip !== '' ? $zip : null];
     }
 
+    /** Listed for sale per DealMachine: the lead is excluded (never texted, out of lists) — Home Detroit buys off-market. */
+    public static function saveMarket(string $pid, array $r): void
+    {
+        $listed = DealMachine::isListed($r);
+        if ($listed === null) {
+            return;
+        }
+        $type = trim((string)($r['property_type'] ?? ''));
+        Db::run("UPDATE properties SET dm_listed = ?, dm_property_type = COALESCE(?, dm_property_type),
+                   is_excluded = IF(? = 1, 1, is_excluded), exclude_reason = IF(? = 1, 'Listed for sale (DealMachine)', exclude_reason)
+                 WHERE parcel_id = ?", [(int)$listed, $type !== '' ? mb_substr($type, 0, 80) : null, (int)$listed, (int)$listed, $pid]);
+    }
+
+    /**
+     * Traced leads with no market status yet (traced before v1.19.4): looked up again by APN with no contacts (repeat
+     * lookups are free), leads about to get their first text first. Returns how many were checked.
+     */
+    public static function refreshMarket(int $limit = 250): int
+    {
+        $rows = Db::all("SELECT p.parcel_id, p.county, p.apn FROM properties p LEFT JOIN sms_threads t ON t.parcel_id = p.parcel_id AND t.state = 'active'
+                         WHERE p.dm_matched = 1 AND p.dm_listed IS NULL
+                         ORDER BY (t.step = 0) DESC, (t.phone IS NOT NULL) DESC, p.score DESC LIMIT " . max(1, min(250, $limit)));
+        if (!$rows) {
+            return 0;
+        }
+        [$key] = self::keyFor(null);
+        $dm = new DealMachine($key);
+        $byCounty = [];
+        foreach ($rows as $p) {
+            $fips = DealMachine::FIPS[$p['county'] ?? 'WAYNE'] ?? null;
+            if ($fips === null) {
+                Db::run('UPDATE properties SET dm_listed = 0 WHERE parcel_id = ?', [$p['parcel_id']]); // no APN lookup possible
+                continue;
+            }
+            $byCounty[$fips][(string)($p['apn'] ?: $p['parcel_id'])] = $p['parcel_id'];
+        }
+        foreach ($byCounty as $fips => $apnToPid) {
+            $apns = array_keys($apnToPid);
+            $res = $dm->enrichByApn($apns, 'none', (string)$fips);
+            foreach ($res['data'] ?? [] as $i => $r) {
+                $pid = $apnToPid[(string)($r['input']['apn'] ?? $apns[$i] ?? '')] ?? null;
+                if ($pid !== null && !empty($r['matched'])) {
+                    self::saveMarket($pid, $r);
+                }
+            }
+            // not found by APN (matched by address the first time): not listed as far as we know, so not retried
+            Db::run('UPDATE properties SET dm_listed = 0 WHERE dm_listed IS NULL AND parcel_id IN (' . implode(',', array_fill(0, count($apnToPid), '?')) . ')', array_values($apnToPid));
+        }
+        return count($rows);
+    }
+
     /**
      * Leads traced before DealMachine's address was stored: look the property up again with no contacts
      * (repeat lookups are free on DealMachine) and keep only the address. Returns how many were handled.
@@ -366,6 +417,7 @@ final class SkipTrace
                 mb_substr((string)($r['address'] ?? ''), 0, 190), $r['zip'] ?? null, $pid,
             ]
         );
+        self::saveMarket($pid, $r);
         foreach ($r['contacts'] ?? [] as $c) {
             $res = $c['residence'] ?? [];
             Db::run(

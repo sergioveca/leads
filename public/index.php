@@ -986,22 +986,6 @@ switch (true) {
         View::flash('Settings saved.' . $slackMsg);
         View::redirect('/admin');
 
-    case $path === '/admin/dm-fields.json':
-        // DealMachine field ids about listing status / property type / units (to filter off-market 1-4 unit houses)
-        Auth::require(true);
-        header('Content-Type: application/json');
-        try {
-            [$key] = SkipTrace::keyFor(null);
-            $all = (new DealMachine($key))->fields();
-            $rows = $all['data'] ?? $all;
-            $q = (string)($_GET['q'] ?? 'mls|list|market|sale|type|unit|use');
-            $hit = array_values(array_filter(is_array($rows) ? $rows : [], static fn($f) => preg_match('/' . $q . '/i', json_encode($f)) === 1));
-            echo json_encode(['count' => is_array($rows) ? count($rows) : 0, 'matches' => array_slice($hit, 0, 80)], JSON_UNESCAPED_SLASHES);
-        } catch (Throwable $e) {
-            echo json_encode(['error' => $e->getMessage()]);
-        }
-        exit;
-
     case $path === '/admin/reply-card.json' && $method === 'POST':
         // re-posts the Slack reply card (property + owner) for a number's latest reply
         Auth::require(true);
@@ -1032,49 +1016,6 @@ switch (true) {
         } catch (Throwable $e) {
             echo json_encode(['error' => $e->getMessage()]);
         }
-        exit;
-
-    case $path === '/admin/dm-probe.json':
-        // one already-traced Detroit lead re-enriched by APN (repeats are free), with and without the listing / type fields
-        Auth::require(true);
-        header('Content-Type: application/json');
-        try {
-            [$key] = SkipTrace::keyFor(null);
-            $pid = (string)Db::val("SELECT parcel_id FROM properties WHERE dm_matched = 1 AND county = 'WAYNE' AND municipality = 'DETROIT' ORDER BY traced_at DESC LIMIT 1");
-            $body = DealMachine::apnPayload([$pid], 'owners', DealMachine::WAYNE_FIPS);
-            $out = ['parcel' => $pid];
-            foreach (['default' => null, 'fields' => ['market_status', 'property_type', 'num_units', 'mls_current_listing_price', 'mls_days_on_market', 'estimated_value', 'phones', 'full_name']] as $k => $fields) {
-                $b = $body + ($fields ? ['fields' => $fields] : []);
-                $r = \Leads\Http::request('POST', DealMachine::base() . '/enrichment/apn', ['Authorization: Bearer ' . $key, 'Content-Type: application/json', 'Accept: application/json'], json_encode($b), 60);
-                $j = json_decode($r['body'], true);
-                $d = $j['data'][0] ?? [];
-                $out[$k] = ['status' => $r['status'], 'credits' => $j['credits'] ?? null, 'keys' => array_keys($d),
-                    'market_status' => $d['market_status'] ?? null, 'property_type' => $d['property_type'] ?? null, 'num_units' => $d['num_units'] ?? null,
-                    'mls' => [$d['mls_current_listing_price'] ?? null, $d['mls_days_on_market'] ?? null], 'contacts' => count($d['contacts'] ?? []),
-                    'error' => $r['status'] >= 400 ? substr($r['body'], 0, 300) : null];
-            }
-            echo json_encode($out, JSON_UNESCAPED_SLASHES);
-        } catch (Throwable $e) {
-            echo json_encode(['error' => $e->getMessage()]);
-        }
-        exit;
-
-    case $path === '/admin/bridge-check.json':
-        // the SMS app's history for numbers we know it texted (in Podio) and a few "no texts" ones: status per number format
-        Auth::require(true);
-        header('Content-Type: application/json');
-        $phones = Db::all("(SELECT phone, result FROM sms_imports WHERE result = 'in Podio' LIMIT 3)
-                           UNION ALL (SELECT phone, result FROM sms_imports WHERE result = 'no texts in the SMS app' LIMIT 3)
-                           UNION ALL (SELECT phone, state AS result FROM sms_imports WHERE state = 'pending' LIMIT 2)");
-        $out = [];
-        foreach ($phones as $p) {
-            $f = Sms::bridgeFetch($p['phone']);
-            $m = $f['messages'];
-            $out[] = ['phone' => '…' . substr($p['phone'], -4), 'was' => $p['result'], 'tried' => $f['tried'],
-                'messages' => $m === null ? null : count($m),
-                'in' => $m === null ? null : count(array_filter($m, static fn($x) => in_array(strtolower((string)($x['direction'] ?? '')), Sms::BRIDGE_INBOUND, true)))];
-        }
-        echo json_encode($out, JSON_UNESCAPED_SLASHES);
         exit;
 
     case $path === '/admin/sms-import.json' && $method === 'POST':

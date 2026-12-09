@@ -70,7 +70,21 @@ final class DealMachine
             'data' => array_map(static fn($a) => ['apn' => (string)$a], array_values($apns)),
             'location' => ['type' => 'county', 'code' => $fips],
             'contact_audience' => $audience,
+            'fields' => self::EXTRA_FIELDS,
         ];
+    }
+
+    /** Asked on top of the default fields (no extra credits): listed for sale or not, and the property type. */
+    public const EXTRA_FIELDS = ['market_status', 'property_type', 'num_units', 'mls_current_listing_price', 'mls_days_on_market'];
+
+    /** Listed for sale per DealMachine: true / false, or null when the answer carries no market data. */
+    public static function isListed(array $r): ?bool
+    {
+        if (!array_key_exists('market_status', $r) && !array_key_exists('mls_current_listing_price', $r)) {
+            return null;
+        }
+        return (float)($r['mls_current_listing_price'] ?? 0) > 0
+            || preg_match('/active|pending|contingent|coming soon|for sale|under contract|listed/i', (string)($r['market_status'] ?? '')) === 1;
     }
 
     /** @param string[] $addresses full addresses, max 250 */
@@ -79,6 +93,7 @@ final class DealMachine
         return $this->call('POST', '/enrichment/address', [
             'data' => array_map(static fn($a) => ['full_address' => $a], array_values($addresses)),
             'contact_audience' => $audience,
+            'fields' => self::EXTRA_FIELDS,
         ]);
     }
 

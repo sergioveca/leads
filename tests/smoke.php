@@ -559,6 +559,10 @@ check($dq(['ws' => 2, 'county' => 'DALLAS']) === ['TX-DAL-D0000000000000001'] &&
 $apnMap = ['12345678' => 'TX-TAR-1', '00042' => 'x'];
 $apnBody = json_encode(\Leads\DealMachine::apnPayload(array_keys($apnMap), 'owners', '48439'));
 check(str_contains($apnBody, '"apn":"12345678"') && str_contains($apnBody, '"apn":"00042"'), 'DealMachine APNs are sent as strings: ' . $apnBody);
+// off-market filter: DealMachine's market status / MLS price marks a lead listed for sale
+check(\Leads\DealMachine::isListed(['market_status' => 'Off Market']) === false && \Leads\DealMachine::isListed(['market_status' => 'Active']) === true
+    && \Leads\DealMachine::isListed(['market_status' => null, 'mls_current_listing_price' => 150000]) === true && \Leads\DealMachine::isListed(['estimated_value' => 1]) === null
+    && str_contains($apnBody, '"fields":["market_status"'), 'listed for sale: Active or a listing price; Off Market is fine; market fields asked on every lookup');
 // a new roll without account 2: its signals close
 $tfile2 = LEADS_ROOT . '/storage/cache/tarrant_test2.csv';
 file_put_contents($tfile2, $tcols . "\nT0000000001,T0000001,A,313 N HARDING ST,GARCIA MARIA,,313 N HARDING ST,FORT WORTH,TX,76102,1-3,1950,1200,1990-06-01,15848,45042,6404.89,4,2022,D50187-25,2025-12-09,2026-06-01,,1,1,2026-12-02\n");
