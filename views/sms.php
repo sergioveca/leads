@@ -123,7 +123,10 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
           <label>to<input type="time" name="sms_end" value="<?= e($settings['sms_end']) ?>"></label>
           <span class="mute small">Detroit time, 9 a.m.–9 p.m. at most.</span></p>
         <p class="filters"><label>Max texts a day<input type="number" name="sms_daily_cap" min="0" max="2000" value="<?= e($settings['sms_daily_cap']) ?>"></label>
-          <label>Max per 10-minute run<input type="number" name="sms_max_per_run" min="1" max="300" value="<?= e($settings['sms_max_per_run']) ?>"></label></p>
+          <label>Max per run<input type="number" name="sms_max_per_run" min="1" max="300" value="<?= e($settings['sms_max_per_run']) ?>"></label></p>
+        <p class="filters"><label>Pause between texts (seconds): from<input type="number" name="sms_gap_min" min="0" max="120" value="<?= e($settings['sms_gap_min']) ?>" style="width:70px"></label>
+          <label>to<input type="number" name="sms_gap_max" min="0" max="300" value="<?= e($settings['sms_gap_max']) ?>" style="width:70px"></label>
+          <span class="mute small">Random pause, like the SMS app (5–35 s ≈ 3 texts a minute). Needs the every-minute task bin/sms.php; 0–0 = no pause.</span></p>
         <p><label><input type="checkbox" name="sms_pace" value="1" <?= $settings['sms_pace'] === '1' ? 'checked' : '' ?>> Spread the day's texts evenly over the window</label></p>
         <p class="mute small">T-Mobile allows the whole Vecanet 10DLC brand 2,000 texts a day (every client and number together).</p>
         <p class="filters"><label>Follow-ups after (days)<input type="text" name="sms_followup_days" value="<?= e($settings['sms_followup_days']) ?>" style="width:90px"></label>

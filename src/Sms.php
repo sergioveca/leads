@@ -34,6 +34,8 @@ final class Sms
         'sms_daily_cap' => '900',        // every text of the day (T-Mobile allows the whole 10DLC brand 2,000 a day)
         'sms_max_per_run' => '60',       // per cron run (every 10 minutes)
         'sms_pace' => '1',               // 1 = spread the day's due texts over the window; 0 = send them as fast as allowed
+        'sms_gap_min' => '5',            // random pause between two texts, in seconds (the SMS app's rhythm: 5-35 s, median 20 s);
+        'sms_gap_max' => '35',           // 0 and 0 = no pause (0.3 s). bin/sms.php sends every minute with these gaps
         'sms_followup_days' => '3,7,14', // days after the first text
         'sms_auto' => '0',               // auto mode: pick, trace and queue new contacts every sending day
         'sms_auto_approval' => '1',      // 1 = each day's batch waits for "Approve and send"
@@ -102,6 +104,11 @@ final class Sms
             Db::setSetting('sms_end', '21:00');
         }
         $int('sms_daily_cap', 0, 2000);
+        $int('sms_gap_min', 0, 120);
+        $int('sms_gap_max', 0, 300);
+        if ((int)self::setting('sms_gap_max') < (int)self::setting('sms_gap_min')) {
+            Db::setSetting('sms_gap_max', self::setting('sms_gap_min'));
+        }
         $int('sms_max_per_run', 1, 300);
         $int('sms_target_leads', 1, 200);
         $int('sms_new_min', 0, 2000);
@@ -287,6 +294,19 @@ final class Sms
      */
     public static function dispatch(float $deadline): string
     {
+        // bin/sms.php (every minute) and the cron's sms_send step must never send the same thread twice
+        if ((int)Db::val("SELECT GET_LOCK('leads_sms_dispatch', 0)") !== 1) {
+            return 'another send run is going';
+        }
+        try {
+            return self::dispatchLocked($deadline);
+        } finally {
+            Db::val("SELECT RELEASE_LOCK('leads_sms_dispatch')");
+        }
+    }
+
+    private static function dispatchLocked(float $deadline): string
+    {
         if (self::setting('sms_enabled') !== '1') {
             return 'off (SMS page switch)';
         }
@@ -307,7 +327,11 @@ final class Sms
         }
         $minutesLeft = max(1, (int)ceil((self::at($now, self::setting('sms_end'))->getTimestamp() - $now->getTimestamp()) / 60));
         $runsLeft = max(1, (int)ceil($minutesLeft / 10) - 1);
-        $quota = min((int)self::setting('sms_max_per_run'), $capLeft, self::setting('sms_pace') === '1' ? max(1, (int)ceil($due / $runsLeft)) : $due);
+        $gapMin = (int)self::setting('sms_gap_min');
+        $gapMax = max($gapMin, (int)self::setting('sms_gap_max'));
+        // with pauses between texts the pause itself spreads them out: each run sends what fits before its deadline
+        $quota = min((int)self::setting('sms_max_per_run'), $capLeft,
+            self::setting('sms_pace') === '1' && $gapMax === 0 ? max(1, (int)ceil($due / $runsLeft)) : $due);
         $threads = Db::all("SELECT * FROM sms_threads WHERE state = 'active' AND next_at <= UTC_TIMESTAMP() ORDER BY step DESC, next_at, phone LIMIT " . (int)$quota);
         $sent = $follow = $stopped = $failed = 0;
         $note = '';
@@ -358,7 +382,16 @@ final class Sms
             $sent++;
             $follow += $step > 0 ? 1 : 0;
             if (Telnyx::$fake === null) {
-                usleep(300000); // ~3 a second: under Telnyx's 10/s and AT&T's 240/min
+                if ($gapMax > 0) {
+                    // the SMS app's rhythm: a random pause between texts; stop before the deadline, the next run goes on
+                    $wait = random_int($gapMin, $gapMax);
+                    if (microtime(true) + $wait > $deadline) {
+                        break;
+                    }
+                    sleep($wait);
+                } else {
+                    usleep(300000); // ~3 a second: under Telnyx's 10/s and AT&T's 240/min
+                }
             }
         }
         return "sent $sent (" . ($sent - $follow) . " first texts, $follow follow-ups)" . ($stopped ? ", $stopped stopped" : '') . ($failed ? ", $failed failed" : '') . ", $due were due" . $note;

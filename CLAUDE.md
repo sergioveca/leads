@@ -7,7 +7,7 @@ Motivated-seller lead engine for 4Return (wholesaling) and its clients (first cl
 - Host: Plesk **customer** account on **Windows/IIS** (no SSH, no Plesk API). PHP limits: 60 s web requests, 128 MB.
 - Deploy: push to `main` → GitHub webhook → Plesk Git auto-deploys to `leads.4-return.com` (document root `public`). Migrations in `migrations/` apply automatically.
 - Server secrets live only in the server `.env` (never in Git). See `.env.example`.
-- Scheduled task: Plesk "Run a PHP script" `leads.4-return.com\bin\cron.php 240`, every 10 min.
+- Scheduled task: Plesk "Run a PHP script" `leads.4-return.com\bin\cron.php 240`, every 10 min. Second task (v1.15): `leads.4-return.com\bin\sms.php`, every minute (`* * * * *`): SMS sends with the SMS app's 5-35 s pauses.
 - Health: `GET /health?token=<HEALTH_TOKEN>` (token is in the server .env; ask the user).
 
 ## Data
