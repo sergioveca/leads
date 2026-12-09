@@ -107,3 +107,6 @@ decides, acts, and re-decides with what was actually sent. Turn it on with **Pla
   sending **off**), opt-outs over 3 % of the day's first texts, no replies by noon after 50+ texts, forwards failing,
   fewer than 1,500 leads left to trace.
 - Unsigned or badly signed webhooks are stored and forwarded but never applied.
+
+## End-of-day report
+At 9 p.m. Detroit on sending days (end of the manual reply window) Leads posts the day in Slack (4Return Core Alerts): Podio leads vs goal, texts sent/delivered/failed, replies and STOPs, replies and Podio pushes by list, DealMachine credits, 30-day leads per 100 texts. Replies after 9 p.m. are counted in the next 7 a.m. plan post ("since last night's report"). Lead reply cards go out as Ron AI (bot token on /admin), with "In Podio" in the card thread.

@@ -309,12 +309,13 @@ final class SmsPlanner
      */
     public static function run(float $deadline): string
     {
-        if (Sms::setting('sms_auto') !== '1') {
-            return 'planner off';
-        }
         $now = Sms::now();
         $today = $now->format('Y-m-d');
         $sendingDay = in_array((int)$now->format('N'), Sms::days(), true);
+        if (Sms::setting('sms_auto') !== '1') {
+            // paused: no planning, but a sending day still gets its 9 p.m. report
+            return $sendingDay && (int)$now->format('G') >= self::EOD_HOUR ? self::evening($today) : 'planner off';
+        }
         $end = Sms::at($now, Sms::setting('sms_end'));
         // past CSV campaigns: their numbers are checked against the SMS app once a day, any hour (free follow-ups, ready by morning)
         $bridge = (string)Env::get('SMS_HISTORY_BRIDGE_TOKEN', '') !== '' || Sms::$bridgeFake !== null;
@@ -434,7 +435,7 @@ final class SmsPlanner
         $line = self::line($today);
         if (Db::setting('sms_plan_said') !== $today) {
             Db::setSetting('sms_plan_said', $today);
-            Sms::alert("Today's plan: $line", null);
+            Sms::alert("Today's plan: $line" . self::overnightLine(), null);
         } elseif ($short !== null && (int)$now->format('G') >= 9) {
             $tf = Tracerfy::configured() ? Tracerfy::candidates() : 0;
             Sms::alert("Behind on today's goal: $short." . ($tf > 0 ? " Tracerfy could trace $tf DealMachine misses: approve on https://leads.4-return.com/tracerfy" : ''), 'plan_short');
@@ -526,18 +527,62 @@ final class SmsPlanner
             . ($p['short_reason'] ? ' · ' . $p['short_reason'] : '');
     }
 
-    /** After the window: the day's result in Slack, once. */
+    /** Hour (Detroit) of the end-of-day report: the end of the manual reply window, so late replies and pushes count. */
+    public const EOD_HOUR = 21;
+
+    /** The day's end-of-day report text (also used by tests and the admin preview). */
+    public static function eodText(string $today): string
+    {
+        $s = Sms::stats();
+        $t = Sms::todayUtc();
+        $goal = (int)Sms::setting('sms_target_leads');
+        $fu = $s['sent_today'] - $s['first_today'];
+        $lines = ['*End of day · Home Detroit · ' . Sms::now()->format('D M j') . '*',
+            ($s['podio_today'] >= $goal ? ':white_check_mark: ' : ':x: ') . '*' . $s['podio_today'] . ' Podio leads* (goal ' . $goal . ')',
+            'Texts: ' . number_format($s['sent_today']) . ' sent (' . number_format($s['first_today']) . ' first texts, ' . number_format($fu) . ' follow-ups) · '
+                . number_format($s['delivered_today']) . ' delivered · ' . number_format($s['failed_today']) . ' failed',
+            'Replies: ' . $s['replies_today'] . ' sellers · ' . $s['optouts_today'] . ' STOP'];
+        $by = Db::all(
+            "SELECT COALESCE(c.name, 'Older SMS app campaigns') AS name, COUNT(DISTINCT m.phone) AS replies,
+                    COUNT(DISTINCT pp.phone) AS podio
+             FROM sms_messages m LEFT JOIN sms_threads th ON th.phone = m.phone LEFT JOIN campaigns c ON c.id = th.campaign_id
+             LEFT JOIN podio_pushes pp ON pp.phone = m.phone AND pp.created_at >= ?
+             WHERE m.direction = 'inbound' AND m.created_at >= ? GROUP BY name ORDER BY podio DESC, replies DESC LIMIT 6", [$t, $t]);
+        if ($by) {
+            $lines[] = 'By list: ' . implode(' · ', array_map(static fn($r) => $r['name'] . ' ' . (int)$r['replies'] . ' replies / ' . (int)$r['podio'] . ' Podio', $by));
+        }
+        $lines[] = 'DealMachine credits today: ' . number_format(self::creditsSpentToday())
+            . (SkipTrace::dmRemaining() !== null ? ' (' . number_format((int)SkipTrace::dmRemaining()) . ' left this cycle)' : '');
+        $y = array_map(static fn($v) => number_format(100 * (float)$v, 1), self::storedYields());
+        $lines[] = 'Leads per 100 texts (30 days): first ' . $y['new'] . ' · follow-ups ' . $y['fu1'] . ' / ' . $y['fu2'] . ' / ' . $y['fu3'];
+        $lines[] = '_Replies after 9 pm show up in tomorrow\'s 7 am plan._';
+        return implode("\n", $lines);
+    }
+
+    /** 9 p.m. Detroit on sending days: the end-of-day report in Slack (4Return Core Alerts), once. */
     private static function evening(string $today): string
     {
-        if (Db::setting('sms_evening_said') === $today || !Db::one('SELECT 1 FROM sms_plans WHERE day = ?', [$today])) {
+        if ((int)Sms::now()->format('G') < self::EOD_HOUR) {
+            return 'day done (report at 9 pm)';
+        }
+        if (Db::setting('sms_evening_said') === $today) {
             return 'day done';
         }
         Db::setSetting('sms_evening_said', $today);
-        $s = Sms::stats();
-        $y = array_map(static fn($v) => number_format(100 * (float)$v, 1) . '%', self::storedYields());
-        $text = "Today: {$s['sent_today']} texts ({$s['first_today']} first texts), {$s['replies_today']} replies, {$s['podio_today']} sent to Podio (goal "
-            . Sms::setting('sms_target_leads') . '; replies keep coming tonight). Leads per text: first ' . $y['new'] . ', follow-ups ' . $y['fu1'] . ' / ' . $y['fu2'] . ' / ' . $y['fu3'] . '.';
-        Sms::alert($text, null);
-        return 'evening summary sent';
+        Db::setSetting('sms_eod_at', gmdate('Y-m-d H:i:s'));
+        Sms::alert(self::eodText($today), null, ':bar_chart: ');
+        return 'end-of-day report sent';
+    }
+
+    /** For the 7 a.m. plan: replies and Podio pushes since last night's report. */
+    public static function overnightLine(): string
+    {
+        $since = (string)Db::setting('sms_eod_at', '');
+        if ($since === '') {
+            return '';
+        }
+        $r = (int)Db::val("SELECT COUNT(DISTINCT phone) FROM sms_messages WHERE direction = 'inbound' AND created_at >= ?", [$since]);
+        $p = (int)Db::val('SELECT COUNT(*) FROM podio_pushes WHERE created_at >= ?', [$since]);
+        return " · since last night's report: $r replies, $p to Podio";
     }
 }

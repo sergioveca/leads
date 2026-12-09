@@ -1152,7 +1152,7 @@ final class Sms
      * Posts an operational alert to Slack (SLACK_ALERT_WEBHOOK_URL) and keeps the last 20 for the SMS page.
      * With a $key, the same alert is sent at most once a day. Returns the key/text when sent, null when skipped.
      */
-    public static function alert(string $text, ?string $key): ?string
+    public static function alert(string $text, ?string $key, string $icon = ':rotating_light: Leads SMS: '): ?string
     {
         $today = self::now()->format('Y-m-d');
         if ($key !== null) {
@@ -1168,7 +1168,7 @@ final class Sms
         $url = trim((string)Env::get('SLACK_ALERT_WEBHOOK_URL', ''));
         if ($url !== '') {
             try {
-                Http::request('POST', $url, ['Content-Type: application/json'], (string)json_encode(['text' => ':rotating_light: Leads SMS: ' . $text]), 10);
+                Http::request('POST', $url, ['Content-Type: application/json'], (string)json_encode(['text' => $icon . $text]), 10);
             } catch (\Throwable $e) {
                 Log::error('slack alert: ' . $e->getMessage());
             }

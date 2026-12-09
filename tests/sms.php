@@ -175,6 +175,9 @@ check($tsKept === '1700000000.0001' && ($slackCalls[1][1]['thread_ts'] ?? '') ==
     'Slack threads: card posted with chat.postMessage, its ts kept, the Podio note goes into that thread');
 putenv('SLACK_BOT_TOKEN'); putenv('SLACK_CHANNEL'); \Leads\Slack::$fake = null;
 check(\Leads\Slack::post(['text' => 'x'], '123.4') === null, 'no bot token: a thread note is never posted as a loose message');
+$eod = SmsPlanner::eodText(Sms::now()->format('Y-m-d'));
+check(str_contains($eod, 'Podio leads* (goal') && str_contains($eod, 'Texts: ') && str_contains($eod, 'Replies: ') && str_contains($eod, 'Leads per 100 texts'),
+    'end-of-day report: Podio vs goal, texts, replies, yields: ' . mb_substr($eod, 0, 200));
 $inbound = static fn(string $from, string $text, string $id): string => $event('message.received', ['id' => "in-$id", 'text' => $text,
     'from' => ['phone_number' => "+1$from"], 'to' => [['phone_number' => '+13135145008']]], "ev-$id");
 $body = $inbound('3135559001', 'Yes, how much would you offer?', '1');
