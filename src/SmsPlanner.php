@@ -243,8 +243,10 @@ final class SmsPlanner
      * @param array<string,int> $due queued threads due today per kind
      * @return array{expected:float, alloc:array, trace_numbers:int, traced_numbers:int, capacity:int}
      */
-    public static function solve(float $goalLeft, int $capacity, array $y, array $due, int $tracedNumbers, int $pendingNumbers, int $traceNumbersMax): array
+    public static function solve(float $goalLeft, int $capacity, array $y, array $due, int $tracedNumbers, int $pendingNumbers, int $traceNumbersMax, bool $freshList = true): array
     {
+        // $freshList: a newly published list is being worked, so new contacts come before follow-ups (as on Macomb's
+        // 2027 day). Otherwise due follow-ups are booked first and never swapped out for new traces.
         // free groups, best yield first; "traced" = leads already traced, never texted; "pending" = today's trace batch in progress
         $groups = [];
         foreach ($due as $k => $n) {
@@ -258,7 +260,8 @@ final class SmsPlanner
         $expected = 0.0;
         // new traces within today's credits budget are always used too (new contacts every day), ahead of follow-ups
         $trace = 0;
-        foreach ([...$first, ['key' => 'trace'], ...$groups] as $g) {
+        $order = $freshList ? [...$first, ['key' => 'trace'], ...$groups] : [...$groups, ...$first, ['key' => 'trace']];
+        foreach ($order as $g) {
             if ($g['key'] === 'trace') {
                 $trace = max(0, min($left, $traceNumbersMax));
                 $left -= $trace;
@@ -271,7 +274,8 @@ final class SmsPlanner
             $expected += $n * $g['yield'];
         }
         // still short: new traces in place of texts that yield less (when the budget allows more than fit)
-        $low = array_values(array_filter(array_keys($alloc), static fn($k) => $alloc[$k]['yield'] < $y['new'] && $alloc[$k]['n'] > 0));
+        $low = array_values(array_filter(array_keys($alloc), static fn($k) => $alloc[$k]['yield'] < $y['new'] && $alloc[$k]['n'] > 0
+            && ($freshList || !str_starts_with($k, 'due_'))));
         usort($low, static fn($a, $b) => $alloc[$a]['yield'] <=> $alloc[$b]['yield']);
         while ($expected < $goalLeft && $trace < $traceNumbersMax) {
             if ($left > 0) {
@@ -361,9 +365,10 @@ final class SmsPlanner
         $traceMax = $hasDm ? (int)floor(min($affordable, $traceable) * $rates['npl']) : 0;
 
         $pace = 'normal';
-        $plan = self::solve($goalLeft, self::capacity('normal', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax);
+        $fresh = Sms::freshListActive();
+        $plan = self::solve($goalLeft, self::capacity('normal', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh);
         if ($plan['expected'] < $goalLeft - 0.01) {
-            $fast = self::solve($goalLeft, self::capacity('fast', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax);
+            $fast = self::solve($goalLeft, self::capacity('fast', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh);
             if ($fast['expected'] > $plan['expected'] + 0.01) {
                 [$plan, $pace] = [$fast, 'fast'];
             }

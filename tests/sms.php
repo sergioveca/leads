@@ -281,6 +281,15 @@ check($p['trace_numbers'] === 20 && $p['alloc']['traced']['n'] === 30 && $p['all
 $p = SmsPlanner::solve(1, 60, $y, ['new' => 0, 'fu1' => 0, 'fu2' => 500, 'fu3' => 0], 30, 0, 20);
 check($p['alloc']['traced']['n'] === 30 && $p['trace_numbers'] === 20 && $p['alloc']['due_fu2']['n'] === 10,
     'solve: follow-ups never crowd out first texts, even when plenty are due');
+// no fresh list: follow-ups are booked first and never swapped for traces; new contacts fill the rest
+$p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 1000, false);
+check($p['alloc']['due_fu1']['n'] === 50 && $p['alloc']['traced']['n'] === 30 && $p['trace_numbers'] === 20,
+    'solve, normal day: 50 follow-ups kept, then 30 traced and 20 traces: ' . json_encode($p));
+$p = SmsPlanner::solve(1, 60, $y, ['new' => 0, 'fu1' => 0, 'fu2' => 500, 'fu3' => 0], 30, 0, 20, false);
+check($p['alloc']['due_fu2']['n'] === 60 && $p['alloc']['traced']['n'] === 0, 'solve, normal day: due follow-ups take the room first');
+// the sender's order: fresh-list first texts, then follow-ups, then other first texts
+$o = Sms::sendOrderSql($y);
+check(str_contains($o, 'THEN 0 WHEN t.step > 0 THEN 1 ELSE 2'), 'send order: fresh list, follow-ups, other first texts');
 // slow pauses so neither pace hits the daily cap, whatever the hour the tests run
 Db::setSetting('sms_gap_min', '100');
 Db::setSetting('sms_gap_max', '200');

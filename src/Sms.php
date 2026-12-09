@@ -421,9 +421,10 @@ final class Sms
         // the pause spreads the texts out: each run sends what fits before its deadline, best expected yield first
         $quota = min(500, $capLeft, $due);
         $y = SmsPlanner::storedYields();
-        // first texts (new contacts) always go before follow-ups, then follow-ups best yield first
-        $order = sprintf('step = 0 DESC, CASE step WHEN 0 THEN %F WHEN 1 THEN %F WHEN 2 THEN %F ELSE %F END DESC', $y['new'], $y['fu1'], $y['fu2'], $y['fu3']);
-        $threads = Db::all("SELECT * FROM sms_threads WHERE state = 'active' AND next_at <= UTC_TIMESTAMP() ORDER BY $order, next_at, phone LIMIT " . (int)$quota);
+        // importance order (Sergio's rule): first texts to a newly published list (race with other buyers), then due
+        // follow-ups best yield first, then the other first texts
+        $threads = Db::all("SELECT t.* FROM sms_threads t LEFT JOIN properties p ON p.parcel_id = t.parcel_id
+                            WHERE t.state = 'active' AND t.next_at <= UTC_TIMESTAMP() ORDER BY " . self::sendOrderSql($y) . ", t.next_at, t.phone LIMIT " . (int)$quota);
         $sent = $follow = $stopped = $failed = $failStreak = 0;
         $note = '';
         $pausedUntil = (int)(Db::setting('sms_fail_pause_until') ?: 0);
@@ -1074,6 +1075,29 @@ final class Sms
      */
     public const FRESH_LIST_SQL = "EXISTS (SELECT 1 FROM signals fs WHERE fs.parcel_id = p.parcel_id AND fs.type = 'tax_forfeiture' AND fs.active = 1
                                     AND fs.event_date >= CURDATE() AND fs.first_seen_at >= UTC_TIMESTAMP() - INTERVAL 21 DAY)";
+
+    /** Send tier of a thread (t = sms_threads, p = properties): 0 fresh-list first text, 1 follow-up, 2 other first text. */
+    public static function tierSql(): string
+    {
+        return "CASE WHEN t.step = 0 AND p.parcel_id IS NOT NULL AND " . self::FRESH_LIST_SQL . " THEN 0 WHEN t.step > 0 THEN 1 ELSE 2 END";
+    }
+
+    /** ORDER BY for the sender: tier, then expected yield of the step. */
+    public static function sendOrderSql(array $y): string
+    {
+        return sprintf('%s, CASE t.step WHEN 0 THEN %F WHEN 1 THEN %F WHEN 2 THEN %F ELSE %F END DESC', self::tierSql(), $y['new'], $y['fu1'], $y['fu2'], $y['fu3']);
+    }
+
+    /** A newly published list is being worked: fresh-list leads still to trace, or fresh first texts queued. */
+    public static function freshListActive(): bool
+    {
+        [$w, $p] = self::eligibleWhere();
+        if (Db::val("SELECT 1 FROM properties p WHERE $w AND " . self::FRESH_LIST_SQL . " LIMIT 1", $p)) {
+            return true;
+        }
+        return (bool)Db::val("SELECT 1 FROM sms_threads t JOIN properties p ON p.parcel_id = t.parcel_id
+                              WHERE t.state = 'active' AND t.step = 0 AND " . self::FRESH_LIST_SQL . " LIMIT 1");
+    }
 
     /** Picks $n leads: fresh foreclosure lists first, then the best scores plus sms_explore_pct % at random (to learn what works). */
     public static function pick(int $n): array
