@@ -330,7 +330,7 @@ check(SmsPlanner::textsFor(2, $pl) === 40 && SmsPlanner::textsFor(10, $pl) === 1
 check(SmsPlanner::evenGaps(480, 28800, 5, 180) === [42, 78] && SmsPlanner::evenGaps(10, 28800, 5, 180) === [180, 180] && SmsPlanner::evenGaps(5000, 28800, 5, 180) === [5, 8],
     'pacing: pauses spread the budget over the window, within 5 s and the longest pause');
 Db::setSetting('sms_budget', (string)json_encode(['day' => Sms::now()->format('Y-m-d'), 'total' => 10, 'target' => 18, 'need' => 3]));
-check((SmsPlanner::budget()['total'] ?? null) === 10, 'pacing: today's budget is read back while the planner is on');
+check((SmsPlanner::budget()['total'] ?? null) === 10, 'pacing: the budget for today is read back while the planner is on');
 Db::setSetting('sms_goal_pacing', '0');
 check(SmsPlanner::budget() === null, 'pacing off: no budget, sender as before');
 Db::setSetting('sms_goal_pacing', '1');
