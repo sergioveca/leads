@@ -323,6 +323,19 @@ check($plan && str_contains((string)$plan['short_reason'], 'DealMachine') && (in
 check(!str_contains(SmsPlanner::run(microtime(true) + 30), 'already-traced'), 'planner: nothing queued twice');
 Db::run('DELETE FROM sms_plans');
 
+// goal pacing: target, texts for the gap, even pauses, today's budget
+check(abs(SmsPlanner::target(15, false) - 18.0) < 0.001 && abs(SmsPlanner::target(15, true) - 22.5) < 0.001, 'pacing: goal + 20%, new list 150%');
+$pl = ['expected' => 5.0, 'alloc' => ['a' => ['n' => 60], 'b' => ['n' => 40]]];
+check(SmsPlanner::textsFor(2, $pl) === 40 && SmsPlanner::textsFor(10, $pl) === 100 && SmsPlanner::textsFor(0, $pl) === 0, 'pacing: texts that reach the gap, at most the plan');
+check(SmsPlanner::evenGaps(480, 28800, 5, 180) === [42, 78] && SmsPlanner::evenGaps(10, 28800, 5, 180) === [180, 180] && SmsPlanner::evenGaps(5000, 28800, 5, 180) === [5, 8],
+    'pacing: pauses spread the budget over the window, within 5 s and the longest pause');
+Db::setSetting('sms_budget', (string)json_encode(['day' => Sms::now()->format('Y-m-d'), 'total' => 10, 'target' => 18, 'need' => 3]));
+check((SmsPlanner::budget()['total'] ?? null) === 10, 'pacing: today's budget is read back while the planner is on');
+Db::setSetting('sms_goal_pacing', '0');
+check(SmsPlanner::budget() === null, 'pacing off: no budget, sender as before');
+Db::setSetting('sms_goal_pacing', '1');
+Db::setSetting('sms_budget', '');
+
 // ---------------------------------------------------------------- always-on sender
 check(strlen(Sms::workerToken()) === 64 && Sms::workerToken() === Sms::workerToken(), 'sender token is stable');
 Db::setSetting('sms_enabled', '0');

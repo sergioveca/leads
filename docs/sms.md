@@ -110,6 +110,21 @@ The planner follows the same rule:
 - **While a fresh list is being worked:** new contacts are booked ahead of follow-ups. Fewer follow-ups that day is expected.
 - **Otherwise:** due follow-ups are booked first and never swapped out for new traces, and new contacts fill the rest of the day.
 
+## Goal pacing (v1.20.7)
+
+On by default (`sms_goal_pacing`, /sms). Every planner run (from 7 a.m.):
+- **Target.** Goal × (1 + margin), default 15 × 1.2 = 18 leads. While a newly published list is being worked: up to `sms_fresh_goal_pct` of the goal (150% = 22.5).
+- **Gap.** Target minus the better of: Podio pushes today, and leads expected from texts already sent.
+- **Budget.** Only the texts that close the gap at the plan's measured yield, booked in the send order above. It's stored as today's text budget (`sms_budget`).
+
+The sender:
+- spreads what is left of the budget evenly over the rest of the window (pause = seconds left ÷ texts left, ±30%), between the normal minimum pause and `sms_pace_max` (180 s);
+- stops for the day once the budget is used.
+
+Follow-ups count toward the budget. The ones not sent stay due and go first the next sending day (after a fresh list's first texts).
+
+Turning it off restores the earlier behavior: use the whole window at the normal or fast pause.
+
 ## Safety
 
 - Master switch "Sending ON" (off by default). Window clamped to 9 a.m.–9 p.m.; daily cap ≤ 2,000 (T-Mobile's

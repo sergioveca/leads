@@ -53,6 +53,10 @@ final class Sms
         'sms_min_score' => '50',         // lead score a lead needs to be traced for texting (already-traced leads: any score)
         'sms_min_stack' => '0',          // motivators a lead needs on top (0 = score only)
         'sms_explore_pct' => '20',       // share of new traces picked at random among eligible leads (learning)
+        'sms_goal_pacing' => '1',        // goal pacing: a daily text budget from the goal, spread evenly over the window
+        'sms_goal_margin' => '20',       // % over the goal the budget aims for (replies keep coming after the texts)
+        'sms_fresh_goal_pct' => '150',   // a newly published list is being worked: aim for up to this % of the goal
+        'sms_pace_max' => '180',         // longest pause between two texts when pacing, in seconds
     ];
 
     public const STOP_WORDS = ['STOP', 'STOPALL', 'STOP ALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REMOVE', 'OPTOUT', 'OPT OUT', 'REVOKE'];
@@ -91,6 +95,7 @@ final class Sms
         $int = static fn(string $k, int $min, int $max) => Db::setSetting($k, (string)max($min, min($max, (int)($in[$k] ?? self::DEFAULTS[$k]))));
         Db::setSetting('sms_enabled', !empty($in['sms_enabled']) ? '1' : '0');
         Db::setSetting('sms_auto', !empty($in['sms_auto']) ? '1' : '0');
+        Db::setSetting('sms_goal_pacing', !empty($in['sms_goal_pacing']) ? '1' : '0');
         $days = array_values(array_unique(array_filter(array_map('intval', (array)($in['sms_days'] ?? [])), static fn($d) => $d >= 1 && $d <= 7)));
         sort($days);
         Db::setSetting('sms_days', implode(',', $days));
@@ -123,6 +128,9 @@ final class Sms
         $int('sms_min_stack', 0, 6);
         $int('sms_min_score', 0, 100);
         $int('sms_explore_pct', 0, 100);
+        $int('sms_goal_margin', 0, 200);
+        $int('sms_fresh_goal_pct', 100, 400);
+        $int('sms_pace_max', 10, 900);
         $int('sms_deadline_day', 15, 120);
         $fu = array_values(array_filter(array_map('intval', preg_split('/[^\d]+/', (string)($in['sms_followup_days'] ?? '')) ?: []), static fn($d) => $d > 0 && $d <= 90));
         sort($fu);
@@ -418,6 +426,17 @@ final class Sms
         }
         // the planner's pace for today (normal, or fast when the goal needs more texts)
         [$gapMin, $gapMax] = SmsPlanner::gaps(SmsPlanner::pace());
+        // goal pacing: only today's text budget goes out (goal + margin), spread evenly over the rest of the window
+        $budget = SmsPlanner::budget();
+        if ($budget !== null) {
+            $left = (int)$budget['total'] - self::sentToday();
+            if ($left <= 0) {
+                return "goal pacing: today's text budget is used (" . (int)$budget['total'] . ' texts for ~' . $budget['target'] . ' leads)';
+            }
+            $capLeft = min($capLeft, $left);
+            $secsLeft = max(60, self::at($now, self::setting('sms_end'))->getTimestamp() - $now->getTimestamp());
+            [$gapMin, $gapMax] = SmsPlanner::evenGaps($left, $secsLeft, $gapMin, (int)self::setting('sms_pace_max'));
+        }
         // the pause spreads the texts out: each run sends what fits before its deadline, best expected yield first
         $quota = min(500, $capLeft, $due);
         $y = SmsPlanner::storedYields();

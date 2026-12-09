@@ -108,6 +108,58 @@ final class SmsPlanner
         return [$min, $max];
     }
 
+    /** Goal pacing: today's text budget {day, total (texts for the whole day), target, need}, or null when off / not planned. */
+    public static function budget(): ?array
+    {
+        if (Sms::setting('sms_goal_pacing') !== '1' || Sms::setting('sms_auto') !== '1') {
+            return null;
+        }
+        $b = json_decode((string)Db::setting('sms_budget'), true);
+        return is_array($b) && ($b['day'] ?? '') === Sms::now()->format('Y-m-d') ? $b : null;
+    }
+
+    /** Leads to aim for today: the goal plus the margin, more while a newly published list is being worked. */
+    public static function target(int $goal, bool $fresh): float
+    {
+        $m = 1 + max(0, (int)Sms::setting('sms_goal_margin')) / 100;
+        if ($fresh) {
+            $m = max($m, max(100, (int)Sms::setting('sms_fresh_goal_pct')) / 100);
+        }
+        return $goal * $m;
+    }
+
+    /** Texts a plan books (traces included). */
+    public static function planned(array $plan): int
+    {
+        return (int)array_sum(array_map(static fn($a) => (int)$a['n'], $plan['alloc']));
+    }
+
+    /** Texts that reach $need leads with a plan's mix (its average yield), at most what the plan books. */
+    public static function textsFor(float $need, array $plan): int
+    {
+        $n = self::planned($plan);
+        if ($need <= 0 || $n === 0) {
+            return 0;
+        }
+        $avg = $plan['expected'] / $n;
+        return $avg > 0 ? min($n, (int)ceil($need / $avg)) : $n;
+    }
+
+    /** Pause range spreading $left texts evenly over $secsLeft, within [$min, $max] seconds (±30 % so it isn't robotic). */
+    public static function evenGaps(int $left, int $secsLeft, int $min, int $max): array
+    {
+        $even = $secsLeft / max(1, $left);
+        $lo = (int)max($min, min($max, floor($even * 0.7)));
+        $hi = (int)max($lo, min($max, ceil($even * 1.3)));
+        return [$lo, $hi];
+    }
+
+    /** Podio leads pushed today. */
+    public static function podioToday(): int
+    {
+        return (int)Db::val('SELECT COUNT(*) FROM podio_pushes WHERE created_at >= ?', [Sms::todayUtc()]);
+    }
+
     /** Today's pace (the planner switches to fast when the goal needs it). */
     public static function pace(): string
     {
@@ -377,6 +429,24 @@ final class SmsPlanner
             Db::setSetting('sms_pace_day', $today);
         }
         $pace = self::pace();
+        $room = $plan['capacity'];
+
+        // goal pacing: book only the texts that reach the goal + margin (fewer texts, credits and STOPs; the pool lasts
+        // longer). Leads so far = the better of Podio pushes today and what today's texts are expected to bring.
+        $target = self::target($goal, $fresh);
+        $need = null;
+        if (Sms::setting('sms_goal_pacing') === '1') {
+            $need = max(0.0, $target - max($expectedSent, (float)self::podioToday()));
+            for ($i = 0; $i < 2; $i++) {
+                $texts = self::textsFor($need, $plan);
+                if ($texts >= self::planned($plan)) {
+                    break;
+                }
+                $plan = self::solve($need, $texts, $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh);
+            }
+            Db::setSetting('sms_budget', (string)json_encode(['day' => $today, 'total' => Sms::sentToday() + self::planned($plan),
+                'target' => round($target, 1), 'need' => round($need, 1)]));
+        }
 
         // act: queue the traced leads the plan uses, start tracing what the gap needs
         $did = [];
@@ -429,7 +499,8 @@ final class SmsPlanner
             $short = 'short by ' . number_format($goal - $expected, 1) . ' leads: ' . ($why ? implode('; ', $why) : 'not enough to text');
         }
         $detail = ['yields' => $yields, 'sent' => $sent, 'due' => $due, 'alloc' => $plan['alloc'], 'traced_numbers' => $tracedNumbers,
-            'credits_per_lead' => round($rates['cpl'], 2), 'numbers_per_lead' => round($rates['npl'], 2), 'traceable' => $traceable, 'did' => $did];
+            'credits_per_lead' => round($rates['cpl'], 2), 'numbers_per_lead' => round($rates['npl'], 2), 'traceable' => $traceable, 'did' => $did,
+            'room' => $room, 'fresh' => $fresh, 'target' => round($target, 1), 'need' => $need === null ? null : round($need, 1)];
         Db::run(
             'INSERT INTO sms_plans (day, goal, expected, expected_sent, capacity, pace, credits_budget, credits_spent, short_reason, detail, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
@@ -528,6 +599,7 @@ final class SmsPlanner
         return 'goal ' . (int)$p['goal'] . ' leads · expected ' . number_format((float)$p['expected'], 1)
             . ' · ' . number_format($sentTotal) . ' sent, ' . number_format($fu + $first) . ' more planned (' . number_format($fu) . ' follow-ups, ' . number_format($first) . ' first texts'
             . ((int)($alloc['trace']['n'] ?? 0) > 0 ? ', ' . number_format((int)$alloc['trace']['n']) . ' from new traces' : '') . ')'
+            . (isset($d['need']) ? ' · pacing to ' . $d['target'] . ' leads' . ((float)$d['need'] <= 0 ? ' (reached: no more texts today)' : '') : '')
             . ' · pace ' . $p['pace'] . ' · credits ' . number_format((int)$p['credits_spent']) . ' of ' . number_format((int)$p['credits_budget'])
             . ($p['short_reason'] ? ' · ' . $p['short_reason'] : '');
     }

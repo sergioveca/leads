@@ -44,7 +44,12 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
         (<?= number_format((float)$plan['expected_sent'], 1) ?> from texts already sent) · <?= number_format($stats['podio_today']) ?> in Podio so far</dd>
       <?php if ($plan['short_reason']): ?><dt>Short</dt><dd class="status-error"><?= e($plan['short_reason']) ?></dd><?php endif; ?>
       <?php if ($tfMisses > 0): ?><dt>Tracerfy</dt><dd><?= number_format($tfMisses) ?> DealMachine misses could be traced again · <a href="/tracerfy">approve on Tracerfy</a></dd><?php endif; ?>
-      <dt>Room left today</dt><dd><?= number_format((int)$plan['capacity']) ?> texts at the <?= e($plan['pace']) ?> pause</dd>
+      <?php $bud = \Leads\SmsPlanner::budget(); if ($bud !== null): $bl = max(0, (int)$bud['total'] - (int)$stats['sent_today']); ?>
+      <dt>Text budget</dt><dd><b><?= number_format((int)$bud['total']) ?></b> texts today to reach ~<?= e((string)$bud['target']) ?> leads
+        (goal + <?= (int)$settings['sms_goal_margin'] ?>%<?= !empty($pd['fresh']) ? ', new list being worked: up to ' . (int)$settings['sms_fresh_goal_pct'] . '% of the goal' : '' ?>)
+        · <?= number_format($bl) ?> left<?= $bl === 0 ? ' · <span class="status-ok">goal reached, no more texts today</span>' : '' ?></dd>
+      <?php endif; ?>
+      <dt>Room left today</dt><dd><?= number_format((int)($pd['room'] ?? $plan['capacity'])) ?> texts fit at the <?= e($plan['pace']) ?> pause</dd>
       <dt>Credits</dt><dd><?= number_format((int)$plan['credits_spent']) ?> of <?= number_format((int)$plan['credits_budget']) ?> spent today
         <span class="mute small">(<?= e((string)($pd['credits_per_lead'] ?? '?')) ?> credits and <?= e((string)($pd['numbers_per_lead'] ?? '?')) ?> textable numbers per traced lead · <?= number_format((int)($pd['traceable'] ?? 0)) ?> leads left to trace)</span></dd>
     </dl>
@@ -168,6 +173,12 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
         <p><label><input type="checkbox" name="sms_auto" value="1" <?= $auto ? 'checked' : '' ?>> <b>Planner</b></label>
           <span class="mute small">Every sending day from 7 a.m., on its own: follows up past campaigns, texts leads already traced, skip traces new ones
             only to close the gap, and speeds up when behind. No approval.</span></p>
+        <p><label><input type="checkbox" name="sms_goal_pacing" value="1" <?= $settings['sms_goal_pacing'] === '1' ? 'checked' : '' ?>> <b>Goal pacing</b></label>
+          <span class="mute small">Sends only the texts that reach the goal plus a margin, spread evenly over the day; stops when they are out.
+            Fresh lists first, then follow-ups, then other first texts.</span></p>
+        <p class="filters"><label>Margin %<input type="number" name="sms_goal_margin" min="0" max="200" value="<?= e($settings['sms_goal_margin']) ?>" style="width:70px"></label>
+          <label>New list days, % of goal<input type="number" name="sms_fresh_goal_pct" min="100" max="400" value="<?= e($settings['sms_fresh_goal_pct']) ?>" style="width:70px"></label>
+          <label>Longest pause (s)<input type="number" name="sms_pace_max" min="10" max="900" value="<?= e($settings['sms_pace_max']) ?>" style="width:70px"></label></p>
         <p class="filters"><label>Podio leads a day (goal)<input type="number" name="sms_target_leads" min="1" max="200" value="<?= e($settings['sms_target_leads']) ?>"></label>
           <label>Credits a day<input type="number" name="sms_credits_day" min="0" max="20000" value="<?= e($settings['sms_credits_day']) ?>"></label>
           <span class="mute small">Credits 0 = automatic: credits left this month ÷ sending days left.</span></p>
