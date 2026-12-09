@@ -24,7 +24,16 @@ final class Sms
         'Hi, Ron with Home Detroit again. regarding {address}, would you even consider selling it?',
         '{first_name}, checking back on {address}, are you open to receiving an offer on it?',
         'Last note from Ron at Home Detroit about {address}. If you ever would consider an offer, just reply here.',
+        // text 5, only for leads with a foreclosure date still ahead (no flag words: no foreclosure / cash / taxes / $)
+        "Hi, Ron with Home Detroit one more time. I know there's a county date coming up for {address}. If selling before then would make things easier, I can work around your timeline and take care of what's due at closing. Want to talk?",
     ];
+
+    /** A tax foreclosure date (any county list) still ahead for this parcel: it gets the final county-date text. */
+    public static function hasDeadline(?string $parcelId): bool
+    {
+        return $parcelId !== null && $parcelId !== '' && (bool)Db::val(
+            "SELECT 1 FROM signals WHERE parcel_id = ? AND type = 'tax_forfeiture' AND active = 1 AND event_date > CURDATE() + INTERVAL 2 DAY LIMIT 1", [$parcelId]);
+    }
 
     public const DEFAULTS = [
         'sms_enabled' => '0',            // master switch: nothing is sent while off
@@ -37,6 +46,7 @@ final class Sms
         'sms_fast_gap_min' => '3',       // the pause on days the planner needs more texts to reach the goal
         'sms_fast_gap_max' => '20',
         'sms_followup_days' => '3,7,14', // days after the first text
+        'sms_deadline_day' => '21',      // the final county-date text (leads with a foreclosure date ahead), days after the first text
         'sms_auto' => '0',               // the planner (SmsPlanner): decides, traces and queues every sending day, no approval
         'sms_target_leads' => '15',      // Podio leads a day the planner aims for (at least)
         'sms_credits_day' => '0',        // DealMachine credits the planner may spend a day; 0 = monthly cap left / sending days left
@@ -113,6 +123,7 @@ final class Sms
         $int('sms_min_stack', 0, 6);
         $int('sms_min_score', 0, 100);
         $int('sms_explore_pct', 0, 100);
+        $int('sms_deadline_day', 15, 120);
         $fu = array_values(array_filter(array_map('intval', preg_split('/[^\d]+/', (string)($in['sms_followup_days'] ?? '')) ?: []), static fn($d) => $d > 0 && $d <= 90));
         sort($fu);
         Db::setSetting('sms_followup_days', implode(',', array_slice(array_unique($fu), 0, 3)));
@@ -427,8 +438,8 @@ final class Sms
                 continue;
             }
             $step = (int)$t['step'];
-            if ($step > 3) {
-                self::stop($t['phone'], 'sequence_done', 'done');
+            if ($step > 4 || ($step === 4 && !self::hasDeadline($t['parcel_id'] ?? null))) {
+                self::stop($t['phone'], 'sequence_done', 'done'); // text 5 only while the county date is still ahead
                 continue;
             }
             if ($gapMax > 0 && Telnyx::$fake === null) {
@@ -481,7 +492,10 @@ final class Sms
             $first = $anchor ? new \DateTimeImmutable($anchor, new \DateTimeZone('UTC')) : new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
             $offsets = array_map('intval', array_filter(explode(',', self::setting('sms_followup_days'))));
             $nextStep = $step + 1;
-            $next = isset($offsets[$nextStep - 1]) && $nextStep <= 3
+            if ($nextStep === 4 && self::hasDeadline($t['parcel_id'] ?? null)) {
+                $offsets[3] = max((int)self::setting('sms_deadline_day'), ($offsets[2] ?? 14) + 1); // text 5: the county date
+            }
+            $next = isset($offsets[$nextStep - 1]) && $nextStep <= 4
                 ? self::utc(self::nextSlot(self::at($first->setTimezone(new \DateTimeZone(self::TZ))->modify('+' . $offsets[$nextStep - 1] . ' days'), self::setting('sms_start'))))
                 : null;
             Db::run("UPDATE sms_threads SET step = ?, state = ?, next_at = ?, first_sent_at = COALESCE(first_sent_at, UTC_TIMESTAMP()), last_out_at = UTC_TIMESTAMP()
@@ -1200,7 +1214,7 @@ final class Sms
         $base = rtrim((string)Env::get('APP_URL', 'https://leads.4-return.com'), '/');
         $fmt = sprintf('(%s) %s-%s', substr($phone, 0, 3), substr($phone, 3, 3), substr($phone, 6));
         $last = Db::one("SELECT step, created_at FROM sms_messages WHERE phone = ? AND direction = 'outbound' ORDER BY id DESC LIMIT 1", [$phone]);
-        $which = $last && $last['step'] !== null ? ['First text', 'Follow-up 1', 'Follow-up 2', 'Follow-up 3'][min(3, (int)$last['step'])] ?? 'Text' : 'Earlier campaign (SMS app)';
+        $which = $last && $last['step'] !== null ? ['First text', 'Follow-up 1', 'Follow-up 2', 'Follow-up 3', 'County date text'][min(4, (int)$last['step'])] ?? 'Text' : 'Earlier campaign (SMS app)';
         $campaign = !empty($t['campaign_id']) ? (string)Db::val('SELECT name FROM campaigns WHERE id = ?', [$t['campaign_id']]) : '';
         $tc = static fn(?string $s): string => ucwords(strtolower(trim((string)$s)));
         $lines = ['*LEAD CONVERSATION - Home Detroit*', ''];

@@ -17,10 +17,10 @@ namespace Leads;
  */
 final class SmsPlanner
 {
-    public const KINDS = ['new', 'fu1', 'fu2', 'fu3'];
+    public const KINDS = ['new', 'fu1', 'fu2', 'fu3', 'fu4'];
 
     /** [leads, texts] priors: first texts 1 lead per 17 (Nov 25, 2026 campaign); follow-ups assumed lower until measured. */
-    public const PRIORS = ['new' => [1, 17], 'fu1' => [1, 40], 'fu2' => [1, 60], 'fu3' => [1, 80]];
+    public const PRIORS = ['new' => [1, 17], 'fu1' => [1, 40], 'fu2' => [1, 60], 'fu3' => [1, 80], 'fu4' => [1, 80]];
 
     /** Average credits per traced lead and textable numbers per traced lead, before history (DealMachine: ~2 per match). */
     /** Share of SMS-app replies that became Podio leads (Dec 1, 2026 campaign: 20 of 45). */
@@ -31,7 +31,7 @@ final class SmsPlanner
 
     public static function kind(int $step): string
     {
-        return $step <= 0 ? 'new' : 'fu' . min(3, $step);
+        return $step <= 0 ? 'new' : 'fu' . min(4, $step);
     }
 
     // ------------------------------------------------------------------ what each kind of text yields

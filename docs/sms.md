@@ -110,3 +110,6 @@ decides, acts, and re-decides with what was actually sent. Turn it on with **Pla
 
 ## End-of-day report
 At 9 p.m. Detroit on sending days (end of the manual reply window) Leads posts the day in Slack (4Return Core Alerts): Podio leads vs goal, texts sent/delivered/failed, replies and STOPs, replies and Podio pushes by list, DealMachine credits, 30-day leads per 100 texts. Replies after 9 p.m. are counted in the next 7 a.m. plan post ("since last night's report"). Lead reply cards go out as Ron AI (bot token on /admin), with "In Podio" in the card thread.
+
+## Text 5: county date (v1.19)
+Leads with a tax foreclosure date still ahead (any county list: Wayne, Macomb) get a final text 21 days after the first (setting sms_deadline_day), worded without carrier flag words. Checked again at send time; it is skipped if the date has passed. Migration 024 queued it, from Dec 10, for leads that already finished the 4 texts without replying. Measured as its own kind (fu4) on /sms.

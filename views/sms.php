@@ -51,7 +51,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
     <table class="small">
       <tr><th>Texts</th><th>Sent today</th><th>Planned</th><th>Leads per 100 texts</th><th>Measured on</th></tr>
       <?php
-      $labels = ['new' => 'First texts', 'fu1' => 'Follow-up 1 (day 3)', 'fu2' => 'Follow-up 2 (day 7)', 'fu3' => 'Follow-up 3 (day 14)'];
+      $labels = ['new' => 'First texts', 'fu1' => 'Follow-up 1 (day 3)', 'fu2' => 'Follow-up 2 (day 7)', 'fu3' => 'Follow-up 3 (day 14)', 'fu4' => 'County date text (day 21)'];
       foreach ($labels as $k => $lab):
           $planned = $k === 'new' ? (int)($al['due_new']['n'] ?? 0) + (int)($al['traced']['n'] ?? 0) + (int)($al['pending']['n'] ?? 0) + (int)($al['trace']['n'] ?? 0) : (int)($al["due_$k"]['n'] ?? 0); ?>
       <tr><td><?= $lab ?></td><td><?= number_format((int)($pd['sent'][$k] ?? 0)) ?></td><td><?= number_format($planned) ?></td>
@@ -178,7 +178,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
     </div>
     <h2>Messages</h2>
     <p class="mute small">{first_name} and {address} (street only) are filled in. Telnyx answers STOP / HELP on its own.</p>
-    <?php foreach (['First text (day 0)', 'Follow-up 1', 'Follow-up 2', 'Follow-up 3'] as $i => $label): ?>
+    <?php foreach (['First text (day 0)', 'Follow-up 1', 'Follow-up 2', 'Follow-up 3', 'Final county-date text (day 21, only leads with a tax foreclosure date still ahead)'] as $i => $label): ?>
     <p><label><?= $label ?><br><textarea name="sms_tpl_<?= $i ?>" rows="2" maxlength="480" style="width:100%"><?= e($settings["sms_tpl_$i"]) ?></textarea></label></p>
     <?php endforeach; ?>
     <p><button>Save SMS settings</button></p>

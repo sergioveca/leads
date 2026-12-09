@@ -178,6 +178,12 @@ check(\Leads\Slack::post(['text' => 'x'], '123.4') === null, 'no bot token: a th
 $eod = SmsPlanner::eodText(Sms::now()->format('Y-m-d'));
 check(str_contains($eod, 'Podio leads* (goal') && str_contains($eod, 'Texts: ') && str_contains($eod, 'Replies: ') && str_contains($eod, 'Leads per 100 texts'),
     'end-of-day report: Podio vs goal, texts, replies, yields: ' . mb_substr($eod, 0, 200));
+// text 5: only for leads whose tax foreclosure date is still ahead, with no carrier flag words
+Db::run("INSERT INTO signals (parcel_id, type, source, source_ref, event_date, active, first_seen_at, last_seen_at) VALUES ('DL-1', 'tax_forfeiture', 'test', '2099', '2099-03-31', 1, UTC_TIMESTAMP(), UTC_TIMESTAMP()),
+         ('DL-2', 'tax_forfeiture', 'test', '2020', '2020-03-31', 1, UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+$t5 = Sms::render(4, ['address' => '100 Main St, Warren']);
+check(Sms::hasDeadline('DL-1') && !Sms::hasDeadline('DL-2') && !Sms::hasDeadline(null) && str_contains($t5, 'county date coming up for 100 Main St')
+    && !preg_match('/foreclos|cash|tax|\$|debt|deadline/i', $t5), 'county-date text: only with a date ahead, no flag words: ' . $t5);
 $inbound = static fn(string $from, string $text, string $id): string => $event('message.received', ['id' => "in-$id", 'text' => $text,
     'from' => ['phone_number' => "+1$from"], 'to' => [['phone_number' => '+13135145008']]], "ev-$id");
 $body = $inbound('3135559001', 'Yes, how much would you offer?', '1');
