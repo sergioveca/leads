@@ -55,3 +55,20 @@ textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid v
 input[type=time],input[type=tel],input[type=date],input[type=search],input[type=url]{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:7px 9px;min-width:0;color:var(--ink)}
 :root{color-scheme:light}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark}}
+/* phones: one-row header (logo, workspace, sign out), the tabs scroll sideways under it; nothing wider than the screen */
+html,body{overflow-x:clip}.grid2>*{min-width:0}
+@media(max-width:760px){
+.top{gap:8px 10px;padding:8px 12px}
+.top nav{order:3;width:100%;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;margin:0 -4px}.top nav::-webkit-scrollbar{display:none}.top nav a{white-space:nowrap;padding:6px 9px}
+.top .ws{margin-right:0!important}.top .ws select{max-width:46vw;padding:5px 7px}
+.who{margin-left:0;font-size:12px}.who span{display:none}
+main{padding:12px 10px}h1{font-size:19px}h1 .small,h1 .mute{display:block;font-size:12px;margin-top:2px}
+.card{padding:12px}.suggest{padding:10px 12px}.suglabel select{min-width:0;width:100%}
+.tabs{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}.tabs a{white-space:nowrap}
+form.filters{gap:8px 6px}form.filters label{flex:1 1 140px}form.filters label input,form.filters label select{width:100%}
+form.filters button{flex:0 0 auto}
+.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.kpi{padding:10px}.kpi b{font-size:20px}
+.motpick{grid-template-columns:1fr}
+th,td{padding:7px 6px}
+.foot{padding:0 10px}
+}
