@@ -399,7 +399,7 @@ check($j['status'] === 'done' && (int)$j['matched'] === 1 && (int)$j['mobiles'] 
     && (int)$ph['3135559101'] === 0 && (int)$ph['3135559103'] === 1 && count($ph) === 3
     && (int)Db::val("SELECT tf_matched FROM properties WHERE parcel_id = 'S-T1.'") === 1 && (int)Db::val("SELECT tf_matched FROM properties WHERE parcel_id = 'S-T2.'") === 0,
     'tracerfy import: owner and phones stored, DNC number stays blocked, 1 textable mobile, $0.04: ' . json_encode($j['message']));
-check(in_array('S-T1.', array_column(\Leads\SmsPlanner::tracedLeads(), 'parcel_id'), true), 'tracerfy: the new mobile goes to the planner as an already-traced lead');
+check(in_array('S-T1.', array_column(\Leads\SmsPlanner::tracedLeads(), 'parcel_id'), true), 'tracerfy: the new mobile goes to the planner as an already-traced lead: ' . json_encode([Db::all("SELECT ph.number, ph.phone_type, ph.is_dnc, c.dm_person_id FROM phones ph JOIN contacts c ON c.id = ph.contact_id WHERE c.parcel_id = 'S-T1.'"), Db::one("SELECT status, workspace_id, is_entity, score FROM properties WHERE parcel_id = 'S-T1.'"), Db::val("SELECT COUNT(*) FROM campaign_numbers WHERE phone = '3135559101' OR parcel_id = 'S-T1.'"), Db::val("SELECT COUNT(*) FROM campaign_leads WHERE parcel_id = 'S-T1.'"), Db::val("SELECT COUNT(*) FROM podio_pushes WHERE phone = '3135559101'"), count(LeadsSmsPlanner::tracedLeads())]));
 check(Tracerfy::candidates() === Tracerfy::candidates() && !in_array('S-T2.', array_column(Db::all('SELECT p.parcel_id FROM properties p WHERE ' . Tracerfy::where()[0], Tracerfy::where()[1]), 'parcel_id'), true),
     'tracerfy: a lead is never sent to Tracerfy twice');
 Db::run('DELETE FROM tracerfy_jobs');
