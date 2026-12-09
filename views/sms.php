@@ -173,7 +173,8 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
           <span class="mute small">Credits 0 = automatic: credits left this month ÷ sending days left.</span></p>
         <p class="filters"><label>Min. score<input type="number" name="sms_min_score" min="0" max="100" value="<?= e($settings['sms_min_score']) ?>"></label>
           <label>Min. motivators<input type="number" name="sms_min_stack" min="0" max="6" value="<?= e($settings['sms_min_stack']) ?>"></label>
-          <label>Exploration %<input type="number" name="sms_explore_pct" min="0" max="100" value="<?= e($settings['sms_explore_pct']) ?>"></label></p>
+          <label>Exploration %<input type="number" name="sms_explore_pct" min="0" max="100" value="<?= e($settings['sms_explore_pct']) ?>"></label>
+          <label>Follow-ups' share of the day %<input type="number" name="sms_followup_share" min="0" max="100" value="<?= e($settings['sms_followup_share'] ?? '35') ?>"></label></p>
       </div>
     </div>
     <h2>Messages</h2>

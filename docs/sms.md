@@ -84,6 +84,10 @@ decides, acts, and re-decides with what was actually sent. Turn it on with **Pla
   app's history of past-campaign numbers (`sms_imports.texts`, `reply_step`), on top of priors: first text 1/17
   (Nov 25, 2026 campaign), follow-ups 1/40, 1/60, 1/80 until measured. Stored in setting `sms_yields`; the sender sends
   the best expected yield first.
+- **Follow-ups' share (v1.20.5):** `sms_followup_share` (35 % by default, on `/sms`) of each day's capacity is kept for due
+  follow-ups, never swapped for new traces; the rest goes to new contacts (already traced, then new traces within the
+  credits budget). The sender sends follow-ups first while they are under that share of today's texts, otherwise first
+  texts. 0 = first texts always first (the v1.18.6 rule, which left follow-ups waiting all day).
 - **Capacity:** texts that fit in what is left of the window at the pause (5–35 s ≈ 1,400 in 9–5), within the daily cap
   (2,000, T-Mobile's brand limit).
 - **Free first, always sent up to capacity:** due follow-ups; past CSV campaigns (all of them checked against the SMS app

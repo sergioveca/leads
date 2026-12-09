@@ -250,12 +250,20 @@ final class SmsPlanner
         foreach ($due as $k => $n) {
             $groups[] = ['key' => "due_$k", 'yield' => $y[$k], 'supply' => $n];
         }
-        // first texts (new contacts) always come first: follow-ups may be tired numbers, so they never crowd out new owners
+        // first texts (new contacts) come next, after the follow-ups' reserved share
         $first = [['key' => 'pending', 'yield' => $y['new'], 'supply' => $pendingNumbers], ['key' => 'traced', 'yield' => $y['new'], 'supply' => $tracedNumbers]];
         usort($groups, static fn($a, $b) => $b['yield'] <=> $a['yield']);
-        $left = $capacity;
         $alloc = [];
         $expected = 0.0;
+        // due follow-ups keep their share of the day (sms_followup_share): reserved first, never swapped for new traces
+        $reserve = (int)min(array_sum(array_column($groups, 'supply')), floor($capacity * max(0, min(100, (int)Sms::setting('sms_followup_share'))) / 100));
+        $kept = [];
+        $r = $reserve;
+        foreach ($groups as $g) {
+            $kept[$g['key']] = (int)min($g['supply'], $r);
+            $r -= $kept[$g['key']];
+        }
+        $left = $capacity - $reserve;
         // new traces within today's credits budget are always used too (new contacts every day), ahead of follow-ups
         $trace = 0;
         foreach ([...$first, ['key' => 'trace'], ...$groups] as $g) {
@@ -265,13 +273,14 @@ final class SmsPlanner
                 $expected += $trace * $y['new'];
                 continue;
             }
-            $n = max(0, min($g['supply'], $left));
-            $alloc[$g['key']] = ['n' => $n, 'yield' => $g['yield'], 'supply' => $g['supply']];
-            $left -= $n;
+            $min = $kept[$g['key']] ?? 0;
+            $n = $min + max(0, min($g['supply'] - $min, $left));
+            $alloc[$g['key']] = ['n' => $n, 'yield' => $g['yield'], 'supply' => $g['supply'], 'min' => $min];
+            $left -= $n - $min;
             $expected += $n * $g['yield'];
         }
         // still short: new traces in place of texts that yield less (when the budget allows more than fit)
-        $low = array_values(array_filter(array_keys($alloc), static fn($k) => $alloc[$k]['yield'] < $y['new'] && $alloc[$k]['n'] > 0));
+        $low = array_values(array_filter(array_keys($alloc), static fn($k) => $alloc[$k]['yield'] < $y['new'] && $alloc[$k]['n'] > ($alloc[$k]['min'] ?? 0)));
         usort($low, static fn($a, $b) => $alloc[$a]['yield'] <=> $alloc[$b]['yield']);
         while ($expected < $goalLeft && $trace < $traceNumbersMax) {
             if ($left > 0) {
@@ -286,11 +295,11 @@ final class SmsPlanner
                 break; // capacity full of texts that yield as much: tracing more can't help today
             }
             $gain = $y['new'] - $alloc[$k]['yield'];
-            $take = (int)min($alloc[$k]['n'], $traceNumbersMax - $trace, max(1, (int)ceil(($goalLeft - $expected) / $gain)));
+            $take = (int)min($alloc[$k]['n'] - ($alloc[$k]['min'] ?? 0), $traceNumbersMax - $trace, max(1, (int)ceil(($goalLeft - $expected) / $gain)));
             $alloc[$k]['n'] -= $take;
             $trace += $take;
             $expected += $take * $gain;
-            if ($alloc[$k]['n'] === 0) {
+            if ($alloc[$k]['n'] <= ($alloc[$k]['min'] ?? 0)) {
                 array_shift($low);
             }
         }

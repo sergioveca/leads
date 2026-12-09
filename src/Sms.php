@@ -52,7 +52,8 @@ final class Sms
         'sms_credits_day' => '0',        // DealMachine credits the planner may spend a day; 0 = monthly cap left / sending days left
         'sms_min_score' => '50',         // lead score a lead needs to be traced for texting (already-traced leads: any score)
         'sms_min_stack' => '0',          // motivators a lead needs on top (0 = score only)
-        'sms_explore_pct' => '20',       // share of new traces picked at random among eligible leads (learning)
+        'sms_explore_pct' => '20',
+        'sms_followup_share' => '35',    // % of each day's texts kept for due follow-ups (new contacts keep going too)       // share of new traces picked at random among eligible leads (learning)
     ];
 
     public const STOP_WORDS = ['STOP', 'STOPALL', 'STOP ALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REMOVE', 'OPTOUT', 'OPT OUT', 'REVOKE'];
@@ -123,6 +124,7 @@ final class Sms
         $int('sms_min_stack', 0, 6);
         $int('sms_min_score', 0, 100);
         $int('sms_explore_pct', 0, 100);
+        $int('sms_followup_share', 0, 100);
         $int('sms_deadline_day', 15, 120);
         $fu = array_values(array_filter(array_map('intval', preg_split('/[^\d]+/', (string)($in['sms_followup_days'] ?? '')) ?: []), static fn($d) => $d > 0 && $d <= 90));
         sort($fu);
@@ -291,6 +293,17 @@ final class Sms
     }
 
     /** Messages sent today (Detroit day), for the daily cap. */
+    /** True while today's follow-ups are below their share (sms_followup_share) of today's texts. */
+    public static function followupsBehind(): bool
+    {
+        $share = max(0, min(100, (int)self::setting('sms_followup_share'))) / 100;
+        if ($share <= 0) {
+            return false;
+        }
+        $r = Db::one("SELECT COUNT(*) AS n, COALESCE(SUM(step > 0), 0) AS fu FROM sms_messages WHERE direction = 'outbound' AND step IS NOT NULL AND status <> 'error' AND created_at >= ?", [self::todayUtc()]);
+        return (int)$r['fu'] < $share * ((int)$r['n'] + 1);
+    }
+
     public static function sentToday(): int
     {
         return (int)Db::val("SELECT COUNT(*) FROM sms_messages WHERE direction = 'outbound' AND created_at >= ? AND status <> 'error'", [self::todayUtc()]);
@@ -421,8 +434,10 @@ final class Sms
         // the pause spreads the texts out: each run sends what fits before its deadline, best expected yield first
         $quota = min(500, $capLeft, $due);
         $y = SmsPlanner::storedYields();
-        // first texts (new contacts) always go before follow-ups, then follow-ups best yield first
-        $order = sprintf('step = 0 DESC, CASE step WHEN 0 THEN %F WHEN 1 THEN %F WHEN 2 THEN %F ELSE %F END DESC', $y['new'], $y['fu1'], $y['fu2'], $y['fu3']);
+        // new contacts and follow-ups share the day: follow-ups go first while they are under their share of today's
+        // texts (sms_followup_share), otherwise first texts; follow-ups best yield first
+        $fuFirst = self::followupsBehind();
+        $order = sprintf('step = 0 %s, CASE step WHEN 0 THEN %F WHEN 1 THEN %F WHEN 2 THEN %F ELSE %F END DESC', $fuFirst ? 'ASC' : 'DESC', $y['new'], $y['fu1'], $y['fu2'], $y['fu3']);
         $threads = Db::all("SELECT * FROM sms_threads WHERE state = 'active' AND next_at <= UTC_TIMESTAMP() ORDER BY $order, next_at, phone LIMIT " . (int)$quota);
         $sent = $follow = $stopped = $failed = $failStreak = 0;
         $note = '';

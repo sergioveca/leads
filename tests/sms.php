@@ -267,7 +267,8 @@ check(($del['campaigns'] ?? 0) >= 1 && !Db::val("SELECT 1 FROM campaign_numbers 
 // ---------------------------------------------------------------- alerts, the planner
 check(Sms::alert('test alert', 'test') === 'test' && Sms::alert('test alert', 'test') === null && Sms::alerts()[0]['text'] === 'test alert', 'alerts: once a day per kind, kept for the page');
 
-// solve(): first texts first (traced, then new traces within the budget), then follow-ups best yield first; still short: traces in place of weaker texts
+// solve() with no follow-up share: first texts first (traced, then new traces within the budget), then follow-ups best yield first; still short: traces in place of weaker texts
+Db::setSetting('sms_followup_share', '0');
 $y = ['new' => 0.05, 'fu1' => 0.02, 'fu2' => 0.01, 'fu3' => 0.005];
 $due = ['new' => 0, 'fu1' => 50, 'fu2' => 0, 'fu3' => 0];
 $p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 1000);
@@ -280,7 +281,27 @@ check($p['trace_numbers'] === 20 && $p['alloc']['traced']['n'] === 30 && $p['all
     'solve: goal met anyway: new contacts still use the credits budget, follow-ups fill the rest: ' . json_encode($p));
 $p = SmsPlanner::solve(1, 60, $y, ['new' => 0, 'fu1' => 0, 'fu2' => 500, 'fu3' => 0], 30, 0, 20);
 check($p['alloc']['traced']['n'] === 30 && $p['trace_numbers'] === 20 && $p['alloc']['due_fu2']['n'] === 10,
-    'solve: follow-ups never crowd out first texts, even when plenty are due');
+    'solve (share 0): follow-ups never crowd out first texts, even when plenty are due');
+// with the follow-ups' share (35%): due follow-ups keep their part of the day, new contacts still go out, never swapped away
+Db::setSetting('sms_followup_share', '35');
+$p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 1000);
+check($p['alloc']['due_fu1']['n'] === 35 && $p['alloc']['traced']['n'] === 30 && $p['trace_numbers'] === 35,
+    'solve (share 35): 35 follow-ups kept even when short, 30 traced + 35 traces: ' . json_encode($p));
+$p = SmsPlanner::solve(1, 60, $y, ['new' => 0, 'fu1' => 0, 'fu2' => 500, 'fu3' => 0], 30, 0, 20);
+check($p['alloc']['due_fu2']['n'] === 21 && $p['alloc']['traced']['n'] === 30 && $p['trace_numbers'] === 9,
+    'solve (share 35): 21 of 60 for follow-ups, the rest new contacts: ' . json_encode($p));
+$p = SmsPlanner::solve(1, 100, $y, ['new' => 0, 'fu1' => 10, 'fu2' => 0, 'fu3' => 0], 30, 0, 20);
+check($p['alloc']['due_fu1']['n'] === 10 && $p['alloc']['traced']['n'] === 30 && $p['trace_numbers'] === 20,
+    'solve (share 35): fewer follow-ups due than the share: unused room goes to new contacts: ' . json_encode($p));
+Db::run("DELETE FROM sms_messages WHERE phone LIKE '31355597%'");
+Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, created_at) VALUES ('3135559701','outbound','x',0,'delivered',UTC_TIMESTAMP()),('3135559702','outbound','x',0,'delivered',UTC_TIMESTAMP())");
+$todayFu = (int)Db::val("SELECT COALESCE(SUM(step > 0),0) FROM sms_messages WHERE direction = 'outbound' AND step IS NOT NULL AND status <> 'error' AND created_at >= ?", [Sms::todayUtc()]);
+$todayN = (int)Db::val("SELECT COUNT(*) FROM sms_messages WHERE direction = 'outbound' AND step IS NOT NULL AND status <> 'error' AND created_at >= ?", [Sms::todayUtc()]);
+check(Sms::followupsBehind() === ($todayFu < 0.35 * ($todayN + 1)), "sender: follow-ups go first while under 35% of today's texts ($todayFu of $todayN)");
+Db::run("DELETE FROM sms_messages WHERE phone LIKE '31355597%'");
+Db::setSetting('sms_followup_share', '0');
+check(Sms::followupsBehind() === false, 'sender: share 0 = first texts always first');
+Db::setSetting('sms_followup_share', '35');
 // slow pauses so neither pace hits the daily cap, whatever the hour the tests run
 Db::setSetting('sms_gap_min', '100');
 Db::setSetting('sms_gap_max', '200');
