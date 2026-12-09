@@ -972,8 +972,18 @@ switch (true) {
         Db::setSetting('trace_min_score', (string)max(0, min(100, (int)($_POST['trace_min_score'] ?? 50))));
         Db::setSetting('monthly_credit_cap', (string)max(0, (int)($_POST['monthly_credit_cap'] ?? 15000)));
         Db::setSetting('auto_trace', !empty($_POST['auto_trace']) ? '1' : '0');
+        Db::setSetting('slack_channel', trim((string)($_POST['slack_channel'] ?? '')));
+        $slackMsg = '';
+        $tok = trim((string)($_POST['slack_bot_token'] ?? ''));
+        if (!empty($_POST['slack_bot_token_clear'])) {
+            Db::setSetting('slack_bot_token_enc', '');
+        } elseif ($tok !== '') {
+            Db::setSetting('slack_bot_token_enc', \Leads\Crypto::encrypt($tok));
+            $auth = \Leads\Slack::api('auth.test', []);
+            $slackMsg = !empty($auth['ok']) ? ' Slack token works (bot ' . ($auth['user'] ?? '?') . ' in ' . ($auth['team'] ?? '?') . ').' : ' Slack token rejected: ' . ($auth['error'] ?? '?') . '.';
+        }
         Auth::audit('settings_saved', json_encode($_POST['trace_min_score'] ?? null));
-        View::flash('Settings saved.');
+        View::flash('Settings saved.' . $slackMsg);
         View::redirect('/admin');
 
     case $path === '/admin/dm-fields.json':

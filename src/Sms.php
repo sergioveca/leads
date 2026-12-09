@@ -1253,11 +1253,11 @@ final class Sms
         $buttons[] = ['type' => 'button', 'text' => ['type' => 'plain_text', 'text' => 'Conversation'], 'url' => $base . '/sms/thread?phone=' . $phone];
         $blocks[] = ['type' => 'actions', 'elements' => $buttons];
         $payload = ['text' => 'Reply from ' . $fmt . ($p ? ' · ' . $p['address'] : '') . ': ' . mb_strimwidth($text, 0, 200, '…'), 'blocks' => $blocks];
-        if ($post && $url !== '') {
-            try {
-                Http::request('POST', $url, ['Content-Type: application/json'], (string)json_encode($payload, JSON_UNESCAPED_SLASHES), 8);
-            } catch (\Throwable $e) {
-                Log::error('slack reply card: ' . $e->getMessage());
+        if ($post && ($url !== '' || Slack::canThread())) {
+            $ts = Slack::post($payload);
+            if ($ts) {
+                // the card's message id: "In Podio" and other notes about this seller go into its thread
+                Db::run('UPDATE sms_threads SET slack_ts = ? WHERE phone = ?', [$ts, $phone]);
             }
         }
         return $payload;

@@ -277,7 +277,15 @@ final class PodioSeller
         }
         Auth::audit('podio_push', $d['parcel_id'] . ' ' . $phone . ' ' . $s['link']);
         Sms::stop($phone, 'podio'); // no more automatic follow-ups for this seller
-        self::notifySms($phone, $s['link'], (string)$d['name']);
+        if (Sms::textedByLeads($phone)) {
+            // Leads posted this seller's Slack card: the note goes into that card's thread (never a loose message)
+            $ts = (string)Db::val('SELECT slack_ts FROM sms_threads WHERE phone = ?', [$phone]);
+            if ($ts !== '') {
+                Slack::post(['text' => ':white_check_mark: In Podio: <' . $s['link'] . '|Seller Lead> for ' . trim((string)$d['name'])], $ts);
+            }
+        } else {
+            self::notifySms($phone, $s['link'], (string)$d['name']); // the SMS app's card: it posts into its own thread
+        }
         return ['url' => $s['link'], 'contact_url' => $contactUrl, 'warnings' => $warn, 'reused_contact' => $reused];
     }
 

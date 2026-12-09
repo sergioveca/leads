@@ -12,6 +12,11 @@
           <br><span class="small">DealMachine <?= e((string)\Leads\Db::setting('dm_plan')) ?>: <b><?= number_format((int)$dmRem) ?></b> of <?= number_format((int)\Leads\Db::setting('dm_credits_included')) ?> credits left this cycle
             (<?= e(substr((string)\Leads\Db::setting('dm_cycle_start'), 0, 10)) ?> → <?= e(substr((string)\Leads\Db::setting('dm_cycle_end'), 0, 10)) ?>), checked <?= e(when((string)\Leads\Db::setting('dm_usage_synced_at'), 'M j g:i a')) ?>.</span>
           <?php endif; ?></dd>
+        <dt>Slack bot token</dt><dd><input type="password" name="slack_bot_token" value="" autocomplete="off" placeholder="<?= \Leads\Slack::token() !== '' ? 'Saved (leave empty to keep)' : 'xoxb-…' ?>" style="width:320px">
+          <label class="small"><input type="checkbox" name="slack_bot_token_clear" value="1"> remove</label>
+          <div class="mute small">Bot token of the "4Return Core Alerts" Slack app (scope chat:write, bot invited to the channel). With it, reply cards are posted by Leads and "In Podio" goes into the card's thread. Stored encrypted.</div></dd>
+        <dt>Slack channel</dt><dd><input type="text" name="slack_channel" value="<?= e((string)\Leads\Db::setting('slack_channel', '')) ?>" placeholder="#hd-acq-replies or channel id" style="width:220px">
+          <span class="small"><?= \Leads\Slack::canThread() ? '<span class="chip okc">Threads on</span>' : '<span class="chip">Webhook only (no threads)</span>' ?></span></dd>
       </dl>
       <p><button>Save settings</button></p>
     </form>
