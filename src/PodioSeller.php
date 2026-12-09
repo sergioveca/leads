@@ -260,7 +260,8 @@ final class PodioSeller
         $s = Podio::create($seller['app_id'], $sf);
         if (trim((string)$d['reply']) !== '') {
             try {
-                Podio::comment($s['item_id'], trim((string)$d['reply']));
+                $c = trim((string)$d['reply']);
+                Podio::comment($s['item_id'], stripos($c, 'SMS Reply:') === 0 ? $c : 'SMS Reply: ' . $c);
             } catch (\Throwable $e) {
                 $warn[] = 'Comment not added: ' . $e->getMessage();
             }
