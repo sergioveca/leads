@@ -407,7 +407,7 @@ Tracerfy::tick();
 $j = Db::one('SELECT * FROM tracerfy_jobs WHERE id = ?', [$job['id']]);
 $ph = array_column(Db::all("SELECT ph.number, ph.is_dnc FROM phones ph JOIN contacts c ON c.id = ph.contact_id WHERE c.parcel_id = 'S-T1.'"), 'is_dnc', 'number');
 check($j['status'] === 'scrubbing' && (int)$j['matched'] === 1 && in_array('POST /dnc/scrub/', $tfCalls, true) && (int)$ph['3135558104'] === 1,
-    'tracerfy: the mobile DealMachine does not know goes to Tracerfy's DNC scrub and stays blocked meanwhile: ' . json_encode($j['message']));
+    'tracerfy: the mobile DealMachine does not know goes to the Tracerfy DNC scrub and stays blocked meanwhile: ' . json_encode($j['message']));
 Db::run('UPDATE tracerfy_jobs SET submitted_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE id = ?', [$job['id']]);
 Tracerfy::tick();
 $j = Db::one('SELECT * FROM tracerfy_jobs WHERE id = ?', [$job['id']]);
