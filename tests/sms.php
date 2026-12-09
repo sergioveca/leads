@@ -158,6 +158,11 @@ Db::setSetting('sms_end', '23:59');
 
 // ---------------------------------------------------------------- webhooks
 $event = static fn(string $type, array $payload, string $id): string => (string)json_encode(['data' => ['event_type' => $type, 'id' => $id, 'occurred_at' => gmdate('c'), 'payload' => $payload]]);
+// Slack reply card: the property and owner Leads knows, plus the buttons
+$card = Sms::replyCard('3135559001', '$250,000', (array)Db::one("SELECT * FROM sms_threads WHERE phone = '3135559001'"), false);
+$cardJson = (string)json_encode($card);
+check(str_contains($cardJson, 'Main') && str_contains($cardJson, 'New Podio Seller') && str_contains($cardJson, 'Open lead') && str_contains($cardJson, '250,000'),
+    'reply card: names the property, quotes the reply, has the Podio / lead buttons: ' . mb_substr($cardJson, 0, 300));
 $inbound = static fn(string $from, string $text, string $id): string => $event('message.received', ['id' => "in-$id", 'text' => $text,
     'from' => ['phone_number' => "+1$from"], 'to' => [['phone_number' => '+13135145008']]], "ev-$id");
 $body = $inbound('3135559001', 'Yes, how much would you offer?', '1');

@@ -974,6 +974,20 @@ switch (true) {
         }
         exit;
 
+    case $path === '/admin/reply-card.json' && $method === 'POST':
+        // re-posts the Slack reply card (property + owner) for a number's latest reply
+        Auth::require(true);
+        header('Content-Type: application/json');
+        $phone = \Leads\Telnyx::phone10((string)($_POST['phone'] ?? ''));
+        $in = Db::one("SELECT body FROM sms_messages WHERE phone = ? AND direction = 'inbound' ORDER BY id DESC LIMIT 1", [$phone]);
+        if (!$in) {
+            echo json_encode(['error' => 'no reply from that number']);
+            exit;
+        }
+        $card = Sms::replyCard($phone, (string)$in['body'], (array)Db::one('SELECT * FROM sms_threads WHERE phone = ?', [$phone]));
+        echo json_encode(['posted' => true, 'title' => $card['blocks'][0]['text']['text'] ?? '', 'has_property' => count($card['blocks']) > 3]);
+        exit;
+
     case $path === '/admin/dm-usage.json':
         // DealMachine's own view of the account: plan credits, used, remaining, billing cycle (read-only)
         Auth::require(true);

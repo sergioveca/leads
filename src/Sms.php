@@ -600,6 +600,9 @@ final class Sms
                 Db::run("INSERT INTO lead_events (parcel_id, kind, body, created_at) VALUES (?, 'note', ?, UTC_TIMESTAMP())",
                     [$t['parcel_id'], mb_substr('Text from ' . sprintf('(%s) %s-%s', substr($phone, 0, 3), substr($phone, 3, 3), substr($phone, 6)) . ': ' . $text, 0, 5000)]);
             }
+            if (!in_array($word, self::STOP_WORDS, true)) {
+                self::replyCard($phone, $text, $t ?: []);
+            }
             return;
         }
         if (in_array($type, ['message.sent', 'message.finalized'], true) && !empty($p['id'])) {
@@ -1147,6 +1150,89 @@ final class Sms
             }
         }
         return $key ?? 'note';
+    }
+
+    /**
+     * Slack card for a seller's reply with what Leads knows: owner, property, county, value/equity, distress signals,
+     * which text they answered, and buttons (New Podio Seller, lead, conversation). The SMS app's own card only knows
+     * numbers uploaded to it by CSV, so replies to texts sent from Leads came in with no property or owner.
+     *
+     * @return array|null the Slack payload (null when there is nothing to post to)
+     */
+    public static function replyCard(string $phone, string $text, array $t, bool $post = true): ?array
+    {
+        $url = trim((string)Env::get('SLACK_ALERT_WEBHOOK_URL', ''));
+        $props = PodioSeller::properties($phone);
+        $p = null;
+        if (!empty($t['parcel_id'])) {
+            $p = Db::one('SELECT * FROM properties WHERE parcel_id = ?', [$t['parcel_id']]);
+            foreach ($props as $x) {
+                if ($x['parcel_id'] === $t['parcel_id']) {
+                    $p = $x; // with the contact's name
+                }
+            }
+        }
+        $p ??= $props[0] ?? null;
+        $base = rtrim((string)Env::get('APP_URL', 'https://leads.4-return.com'), '/');
+        $fmt = sprintf('(%s) %s-%s', substr($phone, 0, 3), substr($phone, 3, 3), substr($phone, 6));
+        $last = Db::one("SELECT step, created_at FROM sms_messages WHERE phone = ? AND direction = 'outbound' ORDER BY id DESC LIMIT 1", [$phone]);
+        $which = $last && $last['step'] !== null ? ['First text', 'Follow-up 1', 'Follow-up 2', 'Follow-up 3'][min(3, (int)$last['step'])] ?? 'Text' : 'Earlier campaign (SMS app)';
+        $campaign = !empty($t['campaign_id']) ? (string)Db::val('SELECT name FROM campaigns WHERE id = ?', [$t['campaign_id']]) : '';
+        $fields = [];
+        if ($p) {
+            $owner = trim((string)($p['full_name'] ?? '')) ?: trim((string)($p['owner1'] ?? ''));
+            $where = trim((string)$p['address'] . ', ' . ucwords(strtolower((string)$p['municipality'])) . ' · ' . ucwords(strtolower((string)($p['county'] ?? 'WAYNE'))) . ' County');
+            $fields[] = "*Owner*\n" . ($owner !== '' ? $owner : 'unknown') . (trim((string)($p['owner2'] ?? '')) !== '' ? ' & ' . $p['owner2'] : '');
+            $fields[] = "*Property*\n" . $where;
+            $val = [];
+            if (!empty($p['dm_estimated_value'])) {
+                $val[] = 'value ' . money($p['dm_estimated_value']);
+            }
+            if (($p['dm_equity_pct'] ?? null) !== null) {
+                $val[] = round((float)$p['dm_equity_pct']) . '% equity';
+            }
+            if (!empty($p['dm_beds'])) {
+                $val[] = (int)$p['dm_beds'] . ' bd / ' . (float)($p['dm_baths'] ?? 0) . ' ba';
+            }
+            $fields[] = "*Score*\n" . (int)$p['score'] . ($val ? ' · ' . implode(' · ', $val) : '');
+            $mail = trim((string)($p['mail_address'] ?? ''));
+            if ($mail !== '') {
+                $fields[] = "*Mailing address*\n" . $mail . ', ' . ucwords(strtolower((string)($p['mail_city'] ?? ''))) . ' ' . ($p['mail_state'] ?? '');
+            }
+            $sig = [];
+            foreach (Db::all('SELECT * FROM signals WHERE parcel_id = ? AND active = 1 ORDER BY event_date DESC LIMIT 6', [$p['parcel_id']]) as $s) {
+                $d = $s['type'] === 'tax_forfeiture' && $s['amount'] !== null ? ' (owes ' . money($s['amount']) . ')' : '';
+                $sig[] = '• ' . Motivators::signalLabel($s) . $d;
+            }
+        }
+        $blocks = [
+            ['type' => 'header', 'text' => ['type' => 'plain_text', 'text' => mb_strimwidth('Reply · ' . ($p ? $p['address'] . ', ' . ucwords(strtolower((string)$p['municipality'])) : $fmt), 0, 150, '…')]],
+            ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => '> ' . mb_strimwidth(str_replace("\n", "\n> ", $text), 0, 2800, '…') . "\n_" . $fmt . ' · answered: ' . $which . ($campaign !== '' ? ' · ' . $campaign : '') . '_']],
+        ];
+        if ($fields) {
+            $blocks[] = ['type' => 'section', 'fields' => array_map(static fn($f) => ['type' => 'mrkdwn', 'text' => mb_strimwidth($f, 0, 1900, '…')], array_slice($fields, 0, 10))];
+        }
+        if (!empty($sig)) {
+            $blocks[] = ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => "*Why they're on our list*\n" . implode("\n", $sig)]];
+        } elseif (!$p) {
+            $blocks[] = ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => '_No property in Leads for this number (texted from an older SMS app campaign)._']];
+        }
+        $buttons = [['type' => 'button', 'style' => 'primary', 'text' => ['type' => 'plain_text', 'text' => 'New Podio Seller'],
+            'url' => $base . '/podio/new?phone=' . $phone . ($p ? '&pid=' . rawurlencode((string)$p['parcel_id']) : '')]];
+        if ($p) {
+            $buttons[] = ['type' => 'button', 'text' => ['type' => 'plain_text', 'text' => 'Open lead'], 'url' => $base . '/lead?id=' . rawurlencode((string)$p['parcel_id'])];
+        }
+        $buttons[] = ['type' => 'button', 'text' => ['type' => 'plain_text', 'text' => 'Conversation'], 'url' => $base . '/sms/thread?phone=' . $phone];
+        $blocks[] = ['type' => 'actions', 'elements' => $buttons];
+        $payload = ['text' => 'Reply from ' . $fmt . ($p ? ' · ' . $p['address'] : '') . ': ' . mb_strimwidth($text, 0, 200, '…'), 'blocks' => $blocks];
+        if ($post && $url !== '') {
+            try {
+                Http::request('POST', $url, ['Content-Type: application/json'], (string)json_encode($payload, JSON_UNESCAPED_SLASHES), 8);
+            } catch (\Throwable $e) {
+                Log::error('slack reply card: ' . $e->getMessage());
+            }
+        }
+        return $payload;
     }
 
     public static function alerts(): array
