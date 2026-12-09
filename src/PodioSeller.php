@@ -294,19 +294,7 @@ final class PodioSeller
         if ($local) {
             return $local;
         }
-        $token = (string)Env::get('SMS_HISTORY_BRIDGE_TOKEN', '');
-        if ($token === '') {
-            return [];
-        }
-        try {
-            $r = Http::request('GET', rtrim((string)Env::get('SMS_APP_URL', 'https://sms.4-return.com'), '/') . '/api/bridge/conversations/' . rawurlencode('+1' . $phone10) . '/messages',
-                ['Accept: application/json', 'x-4return-bridge-token: ' . $token], null, 15);
-            $data = json_decode($r['body'], true);
-            return $r['status'] === 200 && is_array($data['messages'] ?? null) ? $data['messages'] : [];
-        } catch (\Throwable $e) {
-            Log::error('SMS bridge: ' . $e->getMessage());
-            return [];
-        }
+        return Sms::bridgeMessages($phone10) ?? [];
     }
 
     /** Tells the SMS app, which posts "In Podio" into the Slack thread (best effort; the SMS app may not support it yet). */

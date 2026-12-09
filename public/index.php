@@ -12,6 +12,7 @@ use Leads\Lists;
 use Leads\Motivators;
 use Leads\Pipeline;
 use Leads\SkipTrace;
+use Leads\Sms;
 use Leads\Workspace;
 use Leads\View;
 
@@ -966,6 +967,34 @@ switch (true) {
         } catch (Throwable $e) {
             echo json_encode(['error' => $e->getMessage()]);
         }
+        exit;
+
+    case $path === '/admin/bridge-check.json':
+        // the SMS app's history for numbers we know it texted (in Podio) and a few "no texts" ones: status per number format
+        Auth::require(true);
+        header('Content-Type: application/json');
+        $phones = Db::all("(SELECT phone, result FROM sms_imports WHERE result = 'in Podio' LIMIT 3)
+                           UNION ALL (SELECT phone, result FROM sms_imports WHERE result = 'no texts in the SMS app' LIMIT 3)
+                           UNION ALL (SELECT phone, state AS result FROM sms_imports WHERE state = 'pending' LIMIT 2)");
+        $out = [];
+        foreach ($phones as $p) {
+            $f = Sms::bridgeFetch($p['phone']);
+            $m = $f['messages'];
+            $out[] = ['phone' => '…' . substr($p['phone'], -4), 'was' => $p['result'], 'tried' => $f['tried'],
+                'messages' => $m === null ? null : count($m),
+                'in' => $m === null ? null : count(array_filter($m, static fn($x) => in_array(strtolower((string)($x['direction'] ?? '')), Sms::BRIDGE_INBOUND, true)))];
+        }
+        echo json_encode($out, JSON_UNESCAPED_SLASHES);
+        exit;
+
+    case $path === '/admin/sms-import.json' && $method === 'POST':
+        // checks past-campaign numbers against the SMS app for ~45 s (the cron does ~25 per run); call until pending = 0
+        Auth::require(true);
+        ignore_user_abort(true);
+        $res = Sms::processImports(microtime(true) + 45);
+        header('Content-Type: application/json');
+        echo json_encode(['result' => $res, 'pending' => (int)Db::val("SELECT COUNT(*) FROM sms_imports WHERE state = 'pending' AND tries < 5"),
+            'queued' => (int)Db::val("SELECT COUNT(*) FROM sms_imports WHERE state = 'queued'")]);
         exit;
 
     case $path === '/admin/run.json' && $method === 'POST':

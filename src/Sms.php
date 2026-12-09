@@ -664,7 +664,7 @@ final class Sms
     /** Tests replace the bridge call: fn(string $phone10): ?array (the SMS app's messages; null = not reachable). */
     public static $bridgeFake = null;
 
-    private const BRIDGE_INBOUND = ['inbound', 'in', 'incoming', 'received'];
+    public const BRIDGE_INBOUND = ['inbound', 'in', 'incoming', 'received'];
     private const BRIDGE_FAILED = ['failed', 'delivery_failed', 'sending_failed', 'undelivered', 'error', 'rejected'];
 
     /** Home Detroit's sent CSV campaigns (texted by the SMS app) and where their numbers stand. */
@@ -717,22 +717,41 @@ final class Sms
         if (self::$bridgeFake !== null) {
             return (self::$bridgeFake)($phone10);
         }
+        return self::bridgeFetch($phone10)['messages'];
+    }
+
+    /**
+     * Asks the SMS app for one number's messages. IIS on its host answers any path with a "+" (even %2B) with its own
+     * 404 (request filtering), so the number goes without it: 1XXXXXXXXXX first, then XXXXXXXXXX. A 404 on both = no
+     * conversation ([]); anything else that isn't a message list (auth, server error, timeout) = can't tell (null).
+     * Returns ['messages' => array|null, 'tried' => [format => status]].
+     */
+    public static function bridgeFetch(string $phone10): array
+    {
         $token = (string)Env::get('SMS_HISTORY_BRIDGE_TOKEN', '');
         if ($token === '') {
-            return null;
+            return ['messages' => null, 'tried' => ['token' => 'not set']];
         }
-        try {
-            $r = Http::request('GET', rtrim((string)Env::get('SMS_APP_URL', 'https://sms.4-return.com'), '/') . '/api/bridge/conversations/'
-                . rawurlencode('+1' . $phone10) . '/messages', ['Accept: application/json', 'x-4return-bridge-token: ' . $token], null, 15);
-        } catch (\Throwable $e) {
-            Log::error('SMS bridge (follow-up import): ' . $e->getMessage());
-            return null;
+        $base = rtrim((string)Env::get('SMS_APP_URL', 'https://sms.4-return.com'), '/') . '/api/bridge/conversations/';
+        $tried = [];
+        foreach (['1' . $phone10, $phone10] as $id) {
+            try {
+                $r = Http::request('GET', $base . $id . '/messages', ['Accept: application/json', 'x-4return-bridge-token: ' . $token], null, 15);
+            } catch (\Throwable $e) {
+                Log::error('SMS bridge: ' . $e->getMessage());
+                $tried[$id] = 'error';
+                return ['messages' => null, 'tried' => $tried];
+            }
+            $tried[$id] = (string)$r['status'];
+            $data = json_decode((string)$r['body'], true);
+            if ($r['status'] === 200 && is_array($data['messages'] ?? null)) {
+                return ['messages' => $data['messages'], 'tried' => $tried];
+            }
+            if ($r['status'] !== 404) {
+                return ['messages' => null, 'tried' => $tried];
+            }
         }
-        if ($r['status'] === 404) {
-            return [];
-        }
-        $data = json_decode((string)$r['body'], true);
-        return $r['status'] === 200 && is_array($data['messages'] ?? null) ? $data['messages'] : null;
+        return ['messages' => [], 'tried' => $tried];
     }
 
     /**
