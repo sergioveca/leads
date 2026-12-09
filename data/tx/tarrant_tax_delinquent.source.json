@@ -1,9 +1,9 @@
 {
-  "file": "TaxRoll20261125.zip",
-  "url": "https://www.tarrantcountytx.gov/content/dam/main/tax/tax-rolls/2026/TaxRoll20261125.zip",
-  "roll_date": "2026-11-25",
-  "rows": 16244,
-  "with_suit": 3620,
-  "with_judgment": 1322,
-  "fetched_at": "2026-12-01T01:45:00Z"
+  "file": "TaxRoll20261204.zip",
+  "url": "https://www.tarrantcountytx.gov/content/dam/main/tax/tax-rolls/2026/TaxRoll20261204.zip",
+  "roll_date": "2026-12-04",
+  "rows": 15914,
+  "with_suit": 3561,
+  "with_judgment": 1319,
+  "fetched_at": "2026-12-09T00:58:23Z"
 }
