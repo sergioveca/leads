@@ -979,8 +979,7 @@ switch (true) {
         Auth::require(true);
         header('Content-Type: application/json');
         try {
-            [$key] = SkipTrace::keyFor(null);
-            echo json_encode((new DealMachine($key))->usage(), JSON_UNESCAPED_SLASHES);
+            echo json_encode(SkipTrace::syncUsage() + ['leads_used_this_cycle' => SkipTrace::creditsUsedThisMonth(), 'leads_cap' => SkipTrace::monthlyCap(null)], JSON_UNESCAPED_SLASHES);
         } catch (Throwable $e) {
             echo json_encode(['error' => $e->getMessage()]);
         }

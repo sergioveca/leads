@@ -58,6 +58,14 @@ final class Jobs
         $this->step('sms_import', fn() => Sms::processImports(microtime(true) + max(5, min(90, $this->left() - 40))), 30);
         $this->every('sms_forward_retry', 240, fn() => Sms::retryForwards(microtime(true) + 20), 25);
         $this->every('sms_checks', 3600, fn() => Sms::checks(), 10);
+        if (Env::get('DEALMACHINE_API_KEY', '') !== '') {
+            // DealMachine's plan credits and billing cycle: the cap and the planner's daily budget follow them
+            $this->every('dm_usage', 3600, function () {
+                $u = SkipTrace::syncUsage();
+                return ($u['plan']['name'] ?? 'plan') . ': ' . number_format((int)($u['credits']['remaining'] ?? 0)) . ' of '
+                    . number_format((int)($u['credits']['included'] ?? 0)) . ' credits left, cycle ends ' . substr((string)($u['billing_cycle']['end'] ?? ''), 0, 10);
+            }, 10);
+        }
         $this->every('text_costs', 3600, fn() => Costs::backfillTextCosts(), 10);
         $this->step('tracerfy', fn() => Tracerfy::tick(), 20); // only approved jobs: nothing is sent without approval
         if (Sms::setting('sms_auto') === '1') {

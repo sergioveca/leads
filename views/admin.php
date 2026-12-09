@@ -7,7 +7,11 @@
       <dl class="kv">
         <dt>Auto skip trace</dt><dd><label><input type="checkbox" name="auto_trace" value="1" <?= $settings['auto_trace'] === '1' ? 'checked' : '' ?>> Trace new leads automatically</label><div class="mute small">Off = only leads you select on the Leads page are traced.</div></dd>
         <dt>Minimum score</dt><dd><input type="number" name="trace_min_score" value="<?= e($settings['trace_min_score']) ?>" min="0" max="100"></dd>
-        <dt>Monthly credit cap</dt><dd><input type="number" name="monthly_credit_cap" value="<?= e($settings['monthly_credit_cap']) ?>" min="0"> <span class="mute small">4Return key; ~2 credits per matched lead</span></dd>
+        <dt>Monthly credit cap</dt><dd><input type="number" name="monthly_credit_cap" value="<?= e($settings['monthly_credit_cap']) ?>" min="0"> <span class="mute small">4Return key; ~2 credits per matched lead; counted per DealMachine billing cycle</span>
+          <?php if (($dmRem = \Leads\Db::setting('dm_credits_remaining')) !== null): ?>
+          <br><span class="small">DealMachine <?= e((string)\Leads\Db::setting('dm_plan')) ?>: <b><?= number_format((int)$dmRem) ?></b> of <?= number_format((int)\Leads\Db::setting('dm_credits_included')) ?> credits left this cycle
+            (<?= e(substr((string)\Leads\Db::setting('dm_cycle_start'), 0, 10)) ?> → <?= e(substr((string)\Leads\Db::setting('dm_cycle_end'), 0, 10)) ?>), checked <?= e(when((string)\Leads\Db::setting('dm_usage_synced_at'), 'M j g:i a')) ?>.</span>
+          <?php endif; ?></dd>
       </dl>
       <p><button>Save settings</button></p>
     </form>

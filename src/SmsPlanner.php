@@ -146,10 +146,14 @@ final class SmsPlanner
             $left = SkipTrace::monthlyCap(null) - SkipTrace::creditsUsedThisMonth();
             return max(0, min($fixed, $left + $spentToday));
         }
+        // sending days left until the credits reset: DealMachine's billing cycle end (synced), else the month end
+        $cycleEnd = SkipTrace::cycleEnd();
+        $until = $cycleEnd
+            ? (new \DateTimeImmutable($cycleEnd, new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone(Sms::TZ))->setTime(0, 0)->modify('-1 day')
+            : $now->modify('last day of this month')->setTime(0, 0);
         $daysLeft = 0;
-        $last = (int)$now->format('t');
-        for ($d = (int)$now->format('j'); $d <= $last; $d++) {
-            $daysLeft += in_array((int)$now->setDate((int)$now->format('Y'), (int)$now->format('n'), $d)->format('N'), Sms::days(), true) ? 1 : 0;
+        for ($d = $now->setTime(0, 0); $d <= $until && $daysLeft < 62; $d = $d->modify('+1 day')) {
+            $daysLeft += in_array((int)$d->format('N'), Sms::days(), true) ? 1 : 0;
         }
         $leftThisMonth = SkipTrace::monthlyCap(null) - SkipTrace::creditsUsedThisMonth() + $spentToday; // as of this morning
         return max(0, (int)floor($leftThisMonth / max(1, $daysLeft)));

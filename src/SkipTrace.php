@@ -28,10 +28,15 @@ final class SkipTrace
         return [$default, $fourReturn ?: null];
     }
 
+    /**
+     * Credits used in the current DealMachine billing cycle (synced from GET /usage, e.g. Dec 5 -> Jan 5), or the
+     * calendar month before the first sync. The cap counts against the same cycle DealMachine bills.
+     */
     public static function creditsUsedThisMonth(?int $clientId = null): int
     {
-        $sql = "SELECT COALESCE(SUM(credits_used),0) FROM skiptrace_runs WHERE created_at >= DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-01')";
-        $params = [];
+        $start = self::cycleStart();
+        $sql = 'SELECT COALESCE(SUM(credits_used),0) FROM skiptrace_runs WHERE created_at >= ' . ($start ? '?' : "DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-01')");
+        $params = $start ? [$start] : [];
         if ($clientId !== null) {
             $sql .= ' AND client_id = ?';
             $params[] = $clientId;
@@ -61,6 +66,50 @@ final class SkipTrace
         return sprintf('sent %d of %d lead%s to DealMachine: %d matched, %d textable mobile%s, %d credit%s.',
                 (int)$r['submitted'], $selected, $selected === 1 ? '' : 's', (int)$r['matched'], $mobiles, $mobiles === 1 ? '' : 's', (int)$r['credits'], (int)$r['credits'] === 1 ? '' : 's')
             . ($skipped ? " $skipped " . ($skipped === 1 ? 'was' : 'were') . ' traced in the last 90 days (skipped, free).' : '');
+    }
+
+    /** Start of the current DealMachine billing cycle (UTC 'Y-m-d H:i:s'), if synced and still current. */
+    public static function cycleStart(): ?string
+    {
+        $start = (string)Db::setting('dm_cycle_start', '');
+        $end = (string)Db::setting('dm_cycle_end', '');
+        return $start !== '' && $end !== '' && strtotime($end . ' UTC') > time() ? $start : null;
+    }
+
+    /** End of the current billing cycle (UTC), if synced and still current. */
+    public static function cycleEnd(): ?string
+    {
+        return self::cycleStart() ? (string)Db::setting('dm_cycle_end') : null;
+    }
+
+    /**
+     * Reads DealMachine's own account view (plan credits, used, remaining, billing cycle) into settings, so the cap,
+     * the daily budget and "credits left" follow the real billing cycle. Hourly from the jobs, and on /admin/dm-usage.json.
+     */
+    public static function syncUsage(): array
+    {
+        [$key] = self::keyFor(null);
+        $u = (new DealMachine($key))->usage();
+        $utc = static fn(?string $iso): string => $iso ? gmdate('Y-m-d H:i:s', (int)strtotime($iso)) : '';
+        $start = $utc($u['billing_cycle']['start'] ?? null);
+        $end = $utc($u['billing_cycle']['end'] ?? null);
+        if ($start !== '' && $end !== '') {
+            Db::setSetting('dm_cycle_start', $start);
+            Db::setSetting('dm_cycle_end', $end);
+        }
+        Db::setSetting('dm_credits_included', (string)(int)($u['credits']['included'] ?? 0));
+        Db::setSetting('dm_credits_remaining', (string)(int)($u['credits']['remaining'] ?? 0));
+        Db::setSetting('dm_credits_used', (string)(int)($u['credits']['used'] ?? 0));
+        Db::setSetting('dm_plan', (string)($u['plan']['name'] ?? ''));
+        Db::setSetting('dm_usage_synced_at', gmdate('Y-m-d H:i:s'));
+        return $u;
+    }
+
+    /** Credits DealMachine itself says are left (last sync), or null before the first sync. */
+    public static function dmRemaining(): ?int
+    {
+        $v = Db::setting('dm_credits_remaining');
+        return $v === null || $v === '' ? null : (int)$v;
     }
 
     public static function monthlyCap(?int $clientId): int
