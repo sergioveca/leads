@@ -1,11 +1,11 @@
 <?php
 /** @var bool $configured @var int $candidates @var array $jobs @var ?int $balance @var float $price */
 $usd = static fn(float $v): string => '$' . number_format($v, 2);
-$labels = ['approved' => 'Approved, sending', 'submitted' => 'At Tracerfy', 'done' => 'Done', 'failed' => 'Failed', 'cancelled' => 'Cancelled'];
+$labels = ['approved' => 'Approved, sending', 'submitted' => 'At Tracerfy', 'scrub' => 'DNC scrub next', 'scrubbing' => 'DNC scrub running', 'done' => 'Done', 'failed' => 'Failed', 'cancelled' => 'Cancelled'];
 ?>
 <h1>Tracerfy <span class="mute small">second skip tracer, for DealMachine's misses</span></h1>
 <p class="mute" style="margin-top:-8px">Leads DealMachine traced without a textable mobile can be traced again here. Nothing is sent to Tracerfy
-  until you approve it. You pay per owner found (misses are free). New numbers are DNC-checked (DealMachine, free) before they can be texted;
+  until you approve it. You pay per owner found (misses are free). New numbers are DNC-checked before they can be texted: DealMachine first (free), then Tracerfy's DNC scrub (federal + state DNC, TCPA litigators, $0.02 a mobile) for the mobiles DealMachine doesn't know;
   leads with a new mobile then go to the SMS planner as already-traced leads. <a href="/sms">SMS</a> · <a href="/reports">Reports</a></p>
 
 <?php if (!$configured): ?>
@@ -36,7 +36,36 @@ $labels = ['approved' => 'Approved, sending', 'submitted' => 'At Tracerfy', 'don
   <script>
   (() => {
     const f = document.getElementById('tf-approve'), out = document.getElementById('tf-max'), price = <?= json_encode($price) ?>;
-    const show = () => { const n = +f.n.value || 0, c = f.type.value === 'advanced' ? 2 : 1; out.textContent = 'At most $' + (n * c * price).toFixed(2) + ' if every owner is found.'; };
+    const show = () => { const n = +f.n.value || 0, c = (f.type.value === 'advanced' ? 2 : 1) + <?= \Leads\Tracerfy::SCRUB_MAX ?>;
+      out.textContent = 'At most $' + (n * c * price).toFixed(2) + ' (every owner found and 5 mobiles each DNC-scrubbed); usually far less.'; };
+    f.addEventListener('input', show); show();
+    f.addEventListener('submit', e => { if (!confirm('Send ' + f.n.value + ' leads to Tracerfy? ' + out.textContent)) e.preventDefault(); });
+  })();
+  </script>
+  <?php else: ?>
+  <p class="mute">Nothing to trace right now.</p>
+  <?php endif; ?>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Jobs</h2>
+  <?php if (!$jobs): ?><p class="mute">No Tracerfy jobs yet.</p><?php else: ?>
+  <table class="small">
+    <tr><th>#</th><th>Approved</th><th>Status</th><th>Trace</th><th class="right">Leads</th><th class="right">Found</th><th class="right">Textable mobiles</th>
+      <th class="right">Cost</th><th>Details</th><th></th></tr>
+    <?php foreach ($jobs as $j): ?>
+    <tr><td><?= (int)$j['id'] ?></td><td><?= e(when($j['approved_at'], 'M j, g:ia')) ?></td><td><?= e($labels[$j['status']] ?? $j['status']) ?></td>
+      <td><?= e($j['trace_type']) ?></td><td class="right"><?= number_format((int)$j['leads']) ?></td>
+      <td class="right"><?= $j['matched'] !== null ? number_format((int)$j['matched']) : '–' ?></td>
+      <td class="right"><?= $j['mobiles'] !== null ? number_format((int)$j['mobiles']) : '–' ?></td>
+      <td class="right"><?= $j['cost'] !== null ? e($usd((float)$j['cost'])) : '<span class="mute">≤ ' . e($usd((float)$j['max_cost'])) . '</span>' ?></td>
+      <td class="mute"><?= e((string)$j['message']) ?></td>
+      <td><?php if ($j['status'] === 'approved'): ?><form method="post" action="/tracerfy/cancel"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$j['id'] ?>"><button class="secondary">Cancel</button></form><?php endif; ?></td></tr>
+    <?php endforeach; ?>
+  </table>
+  <?php endif; ?>
+</div>
+ + (n * c * price).toFixed(2) + ' (every owner found, 5 mobiles each DNC-scrubbed); usually far less.'; };
     f.addEventListener('input', show); show();
     f.addEventListener('submit', e => { if (!confirm('Send ' + f.n.value + ' leads to Tracerfy? ' + out.textContent)) e.preventDefault(); });
   })();

@@ -14,8 +14,13 @@ traced **without a textable mobile**, and **only after an admin approves a job**
    `json_data`); Tracerfy's terms treat single-row calls as abuse. It polls `GET /queues/` and, when the queue is done,
    reads `GET /queue/{id}` and matches records to parcels by address.
 4. Owners go into `contacts` (`dm_person_id = 'tf'`, `contact_type = 'tracerfy'`), numbers into `phones`
-   (mobile_* = wireless, landline_*). **Every new number starts blocked (`is_dnc = 1`)** until DealMachine's free DNC
-   check clears it; numbers DealMachine doesn't know stay blocked.
+   (mobile_* = wireless, landline_*). **Every new number starts blocked (`is_dnc = 1`).** DealMachine's free DNC check
+   runs first; it only knows numbers in DealMachine's data, and Tracerfy finds numbers DealMachine doesn't have
+   (job 1: 0 of 233 known). So the **mobiles DealMachine can't check go to Tracerfy's DNC scrub** (v1.18.1,
+   `POST /v1/api/dnc/scrub/` with `phones`, then `GET /v1/api/dnc/queue/{id}` and its `download_url` CSV): federal and
+   state DNC and TCPA litigators, 1 credit a phone. Clean mobiles (`is_clean = Y`, no flag) become textable; flagged ones
+   stay blocked. The approval's "at most" includes up to 5 scrubbed mobiles a lead. Job states: approved › submitted ›
+   scrub › scrubbing › done.
 5. Leads with a new textable mobile become "already traced" leads: the SMS planner texts them at no credit cost.
 6. Slack (#hd-acq-replies alerts) gets the result of each job; when the daily plan is behind, the alert says how many
    misses Tracerfy could trace.

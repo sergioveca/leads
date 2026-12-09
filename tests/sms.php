@@ -363,7 +363,18 @@ Tracerfy::$fake = static function (string $method, string $path, $fields) use (&
     if (str_starts_with($path, '/queue/77')) {
         return ['status' => 200, 'body' => [['address' => '910 Tracer Street', 'city' => 'DEARBORN', 'state' => 'MI', 'first_name' => 'Tia', 'last_name' => 'Owner',
             'mail_address' => '1 Elsewhere Rd', 'mail_city' => 'Detroit', 'mail_state' => 'MI', 'primary_phone' => '3135558102', 'primary_phone_type' => 'Landline',
-            'mobile_1' => '3135558101', 'mobile_2' => '(313) 555-8103', 'mobile_3' => '', 'landline_1' => '3135558102', 'landline_2' => '']]];
+            'mobile_1' => '3135558101', 'mobile_2' => '(313) 555-8103', 'mobile_3' => '3135558104', 'landline_1' => '3135558102', 'landline_2' => '']]];
+    }
+    if ($method === 'POST' && $path === '/dnc/scrub/') {
+        return ['status' => 200, 'body' => ['message' => 'DNC scrub started', 'dnc_queue_id' => 5, 'status' => 'pending', 'phones_to_check' => count($fields['phones'])]];
+    }
+    if ($path === '/dnc/queue/5') {
+        return ['status' => 200, 'body' => ['id' => 5, 'pending' => false, 'download_url' => 'https://cdn.example/all.csv', 'phones_checked' => 1, 'credits_deducted' => 1]];
+    }
+    if ($method === 'CSV') {
+        return ['status' => 200, 'body' => "phone,label,national_dnc,state_dnc,state_dnc_list,litigator,is_clean
+(313) 555-8104,,N,N,,N,Y
+"];
     }
     if ($method === 'DNC') {
         return ['status' => 200, 'body' => ['data' => [
@@ -388,17 +399,23 @@ check(Tracerfy::cancel($c2['id']) && (string)Db::val('SELECT status FROM tracerf
 $job = Tracerfy::approve(100, 'advanced', null);
 $sentPids = array_column(json_decode((string)Db::val('SELECT sent FROM tracerfy_jobs WHERE id = ?', [$job['id']]), true), 'pid');
 check(in_array('S-T1.', $sentPids, true) && in_array('S-T2.', $sentPids, true) && !in_array('S-T3.', $sentPids, true) && $tfCalls === []
-    && abs($job['max_cost'] - $job['leads'] * 0.04) < 0.001, 'tracerfy approve: only DealMachine misses with no textable mobile, priced at most, nothing sent yet');
+    && abs($job['max_cost'] - $job['leads'] * 0.14) < 0.001, 'tracerfy approve: only DealMachine misses with no textable mobile, priced at most, nothing sent yet');
 Tracerfy::tick();
 check((string)Db::val('SELECT status FROM tracerfy_jobs WHERE id = ?', [$job['id']]) === 'submitted' && $tfCalls === ['POST /trace/'], 'tracerfy: the cron sends the approved job as one batch');
 Db::run('UPDATE tracerfy_jobs SET submitted_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE id = ?', [$job['id']]);
 Tracerfy::tick();
 $j = Db::one('SELECT * FROM tracerfy_jobs WHERE id = ?', [$job['id']]);
 $ph = array_column(Db::all("SELECT ph.number, ph.is_dnc FROM phones ph JOIN contacts c ON c.id = ph.contact_id WHERE c.parcel_id = 'S-T1.'"), 'is_dnc', 'number');
-check($j['status'] === 'done' && (int)$j['matched'] === 1 && (int)$j['mobiles'] === 1 && abs((float)$j['cost'] - 0.04) < 0.001
-    && (int)$ph['3135558101'] === 0 && (int)$ph['3135558103'] === 1 && count($ph) === 3
+check($j['status'] === 'scrubbing' && (int)$j['matched'] === 1 && in_array('POST /dnc/scrub/', $tfCalls, true) && (int)$ph['3135558104'] === 1,
+    'tracerfy: the mobile DealMachine does not know goes to Tracerfy's DNC scrub and stays blocked meanwhile: ' . json_encode($j['message']));
+Db::run('UPDATE tracerfy_jobs SET submitted_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE id = ?', [$job['id']]);
+Tracerfy::tick();
+$j = Db::one('SELECT * FROM tracerfy_jobs WHERE id = ?', [$job['id']]);
+$ph = array_column(Db::all("SELECT ph.number, ph.is_dnc FROM phones ph JOIN contacts c ON c.id = ph.contact_id WHERE c.parcel_id = 'S-T1.'"), 'is_dnc', 'number');
+check($j['status'] === 'done' && (int)$j['matched'] === 1 && (int)$j['mobiles'] === 2 && abs((float)$j['cost'] - 0.06) < 0.001 && (int)$j['dnc_credits'] === 1
+    && (int)$ph['3135558101'] === 0 && (int)$ph['3135558103'] === 1 && (int)$ph['3135558104'] === 0 && count($ph) === 4
     && (int)Db::val("SELECT tf_matched FROM properties WHERE parcel_id = 'S-T1.'") === 1 && (int)Db::val("SELECT tf_matched FROM properties WHERE parcel_id = 'S-T2.'") === 0,
-    'tracerfy import: owner and phones stored, DNC number stays blocked, 1 textable mobile, $0.04: ' . json_encode($j['message']));
+    'tracerfy import: owner and phones stored, DNC number stays blocked, scrubbed mobile clean, 2 textable mobiles, $0.06: ' . json_encode($j['message']));
 check(in_array('S-T1.', array_column(\Leads\SmsPlanner::tracedLeads(), 'parcel_id'), true), 'tracerfy: the new mobile goes to the planner as an already-traced lead');
 check(Tracerfy::candidates() === Tracerfy::candidates() && !in_array('S-T2.', array_column(Db::all('SELECT p.parcel_id FROM properties p WHERE ' . Tracerfy::where()[0], Tracerfy::where()[1]), 'parcel_id'), true),
     'tracerfy: a lead is never sent to Tracerfy twice');

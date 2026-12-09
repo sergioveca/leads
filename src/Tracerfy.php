@@ -17,6 +17,8 @@ final class Tracerfy
     /** credits per hit: normal needs the owner's name and mailing address, advanced finds the owner itself */
     public const TYPES = ['advanced' => 2, 'normal' => 1];
     public const MAX_JOB = 2500;
+    /** DNC scrub of new mobiles: 1 credit a phone, at most 5 mobiles a lead */
+    public const SCRUB_MAX = 5;
 
     /** Tests: fn(string $method, string $path, array|null $fields): array{status:int, body:array} */
     public static $fake = null;
@@ -31,15 +33,27 @@ final class Tracerfy
         return (float)Costs::setting('cost_tf_credit');
     }
 
-    private static function call(string $method, string $path, ?array $fields = null): array
+    /** Base URL; $v2 for the DNC endpoints (same host, /v2/api). */
+    private static function base(bool $v2 = false): string
+    {
+        $base = rtrim((string)Env::get('TRACERFY_BASE_URL', 'https://tracerfy.com/v1/api'), '/');
+        return $v2 ? str_replace('/v1/api', '/v2/api', $base) : $base;
+    }
+
+    /** $path starting "v2:" goes to /v2/api; $json sends the fields as a JSON body instead of a form. */
+    private static function call(string $method, string $path, ?array $fields = null, bool $json = false): array
     {
         if (self::$fake !== null) {
             $r = (self::$fake)($method, $path, $fields);
             $status = (int)$r['status'];
             $data = $r['body'];
         } else {
-            $base = rtrim((string)Env::get('TRACERFY_BASE_URL', 'https://tracerfy.com/v1/api'), '/');
-            $r = Http::request($method, $base . $path, ['Accept: application/json', 'Authorization: Bearer ' . Env::get('TRACERFY_API_KEY', '')], $fields, 60);
+            $v2 = str_starts_with($path, 'v2:');
+            $headers = ['Accept: application/json', 'Authorization: Bearer ' . Env::get('TRACERFY_API_KEY', '')];
+            if ($json) {
+                $headers[] = 'Content-Type: application/json';
+            }
+            $r = Http::request($method, self::base($v2) . ($v2 ? substr($path, 3) : $path), $headers, $json ? (string)json_encode($fields) : $fields, 60);
             $status = $r['status'];
             $data = json_decode($r['body'], true);
         }
@@ -144,7 +158,7 @@ final class Tracerfy
                 'mail_state' => trim((string)($r['mail_state'] ?: 'MI')), 'mailing_zip' => substr((string)($r['mail_zip'] ?: $r['zip']), 0, 5),
             ];
         }
-        $max = round(count($sent) * self::TYPES[$type] * self::price(), 2);
+        $max = round(count($sent) * (self::TYPES[$type] + self::SCRUB_MAX) * self::price(), 2);
         Db::run('INSERT INTO tracerfy_jobs (workspace_id, status, trace_type, leads, max_cost, sent, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
             [Workspace::DETROIT, 'approved', $type, count($sent), $max, json_encode($sent), $userId]);
         return ['id' => (int)Db::pdo()->lastInsertId(), 'leads' => count($sent), 'max_cost' => $max];
@@ -164,12 +178,22 @@ final class Tracerfy
     /** Cron step: sends approved jobs (one batch each) and imports finished ones. */
     public static function tick(): string
     {
-        if (!self::configured() || !Db::val("SELECT 1 FROM tracerfy_jobs WHERE status IN ('approved', 'submitted') LIMIT 1")) {
+        if (!self::configured() || !Db::val("SELECT 1 FROM tracerfy_jobs WHERE status IN ('approved', 'submitted', 'scrub', 'scrubbing') LIMIT 1")) {
             return 'idle';
         }
         $said = [];
         foreach (Db::all("SELECT * FROM tracerfy_jobs WHERE status = 'approved' ORDER BY id LIMIT 3") as $j) {
             $said[] = self::submit($j);
+        }
+        foreach (Db::all("SELECT * FROM tracerfy_jobs WHERE status = 'scrub' ORDER BY id LIMIT 3") as $j) {
+            $said[] = "job {$j['id']}: " . self::scrub($j);
+        }
+        foreach (Db::all("SELECT * FROM tracerfy_jobs WHERE status = 'scrubbing' AND submitted_at < UTC_TIMESTAMP() - INTERVAL 20 SECOND ORDER BY id") as $j) {
+            try {
+                $said[] = self::scrubResult($j);
+            } catch (\Throwable $e) {
+                $said[] = "job {$j['id']}: DNC scrub result: " . $e->getMessage();
+            }
         }
         $pending = Db::all("SELECT * FROM tracerfy_jobs WHERE status = 'submitted' AND submitted_at < UTC_TIMESTAMP() - INTERVAL 20 SECOND ORDER BY id");
         if ($pending) {
@@ -314,21 +338,127 @@ final class Tracerfy
             Db::run('UPDATE properties SET tf_traced_at = ?, tf_matched = ? WHERE parcel_id = ?', [$now, isset($found[$s['pid']]) ? 1 : 0, $s['pid']]);
         }
         $checked = self::dncCheck(array_keys($newNumbers));
-        $pids = array_keys($found);
-        $mobiles = 0;
-        if ($pids) {
-            $mobiles = (int)Db::val("SELECT COUNT(DISTINCT ph.number) FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number
-                WHERE c.parcel_id IN (" . implode(',', array_fill(0, count($pids), '?')) . ") AND c.dm_person_id = 'tf'
-                  AND ph.phone_type = 'wireless' AND ph.is_dnc = 0 AND o.id IS NULL", $pids);
-        }
         $credits = isset($q['credits_deducted']) ? (int)$q['credits_deducted'] : count($found) * (self::TYPES[$j['trace_type']] ?? 1);
+        $msg = sprintf('%d of %d found, %d credits · DealMachine DNC check: %s', count($found), count($sent), $credits, $checked);
+        Db::run("UPDATE tracerfy_jobs SET status = 'scrub', matched = ?, credits = ?, cost = ?, message = ? WHERE id = ?",
+            [count($found), $credits, round($credits * self::price(), 2), $msg, $j['id']]);
+        $j = Db::one('SELECT * FROM tracerfy_jobs WHERE id = ?', [$j['id']]);
+        return "job {$j['id']}: $msg · " . self::scrub($j);
+    }
+
+    /** The job's new mobiles DealMachine couldn't check (still blocked, never checked), not opted out. */
+    private static function unchecked(array $j): array
+    {
+        $pids = [];
+        foreach (json_decode((string)$j['sent'], true) ?: [] as $s) {
+            $pids[] = (string)$s['pid'];
+        }
+        if (!$pids) {
+            return [];
+        }
+        return array_column(Db::all("SELECT DISTINCT ph.number FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number
+            WHERE c.parcel_id IN (" . implode(',', array_fill(0, count($pids), '?')) . ") AND c.dm_person_id = 'tf'
+              AND ph.phone_type = 'wireless' AND ph.is_dnc = 1 AND ph.dnc_checked_at IS NULL AND o.id IS NULL", $pids), 'number');
+    }
+
+    /**
+     * Tracerfy's DNC scrub (federal + state DNC, TCPA litigators; 1 credit a phone) for the mobiles DealMachine's free
+     * check doesn't know; part of the approved job (its "at most" includes it). No mobiles left: the job is done.
+     */
+    private static function scrub(array $j): string
+    {
+        $phones = self::unchecked($j);
+        if (!$phones) {
+            return self::finish($j, 0);
+        }
+        try {
+            $r = self::call('POST', '/dnc/scrub/', ['phones' => array_values($phones)], true);
+        } catch (\Throwable $e) {
+            if (str_contains($e->getMessage(), 'HTTP 429')) {
+                return 'DNC scrub rate limited, retrying';
+            }
+            Db::run("UPDATE tracerfy_jobs SET status = 'failed', message = CONCAT(COALESCE(message, ''), ?), done_at = UTC_TIMESTAMP() WHERE id = ?",
+                [' · DNC scrub failed: ' . mb_substr($e->getMessage(), 0, 200), $j['id']]);
+            Sms::alert("Tracerfy job {$j['id']}: DNC scrub failed, its new numbers stay blocked: " . $e->getMessage(), null);
+            return 'DNC scrub failed';
+        }
+        Db::run("UPDATE tracerfy_jobs SET status = 'scrubbing', dnc_queue_id = ?, submitted_at = UTC_TIMESTAMP() WHERE id = ?", [(int)($r['dnc_queue_id'] ?? 0), $j['id']]);
+        return 'DNC scrub sent: ' . count($phones) . ' mobiles';
+    }
+
+    /** A finished DNC scrub: clean mobiles become textable, flagged ones stay blocked. */
+    private static function scrubResult(array $j): string
+    {
+        $q = self::call('GET', '/dnc/queue/' . (int)$j['dnc_queue_id']);
+        if (!empty($q['pending'])) {
+            return "job {$j['id']}: DNC scrub running";
+        }
+        $rows = self::csv((string)($q['download_url'] ?? ''));
+        $now = gmdate('Y-m-d H:i:s');
+        $clean = $flagged = 0;
+        $yes = static fn($v) => in_array(strtoupper(trim((string)$v)), ['Y', 'YES', 'TRUE', '1'], true);
+        foreach ($rows as $r) {
+            $n = preg_replace('/\D/', '', (string)($r['phone'] ?? '')) ?? '';
+            if (strlen($n) === 11 && $n[0] === '1') {
+                $n = substr($n, 1);
+            }
+            if (strlen($n) !== 10) {
+                continue;
+            }
+            $ok = $yes($r['is_clean'] ?? '') && !$yes($r['national_dnc'] ?? '') && !$yes($r['state_dnc'] ?? '') && !$yes($r['litigator'] ?? '');
+            Db::run('UPDATE phones SET is_dnc = ?, dnc_checked_at = ? WHERE number = ? AND dnc_checked_at IS NULL', [$ok ? 0 : 1, $now, $n]);
+            $ok ? $clean++ : $flagged++;
+        }
+        $credits = (int)($q['credits_deducted'] ?? ($clean + $flagged));
+        Db::run('UPDATE tracerfy_jobs SET dnc_credits = ? WHERE id = ?', [$credits, $j['id']]);
+        $j['message'] .= sprintf(' · Tracerfy DNC scrub: %d clean, %d flagged, %d credits', $clean, $flagged, $credits);
+        return self::finish($j, $credits);
+    }
+
+    private static function finish(array $j, int $dncCredits): string
+    {
+        $pids = [];
+        foreach (json_decode((string)$j['sent'], true) ?: [] as $s) {
+            $pids[] = (string)$s['pid'];
+        }
+        $mobiles = !$pids ? 0 : (int)Db::val("SELECT COUNT(DISTINCT ph.number) FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number
+            WHERE c.parcel_id IN (" . implode(',', array_fill(0, count($pids), '?')) . ") AND c.dm_person_id = 'tf'
+              AND ph.phone_type = 'wireless' AND ph.is_dnc = 0 AND o.id IS NULL", $pids);
+        $credits = (int)$j['credits'] + $dncCredits;
         $cost = round($credits * self::price(), 2);
-        $msg = sprintf('%d of %d found, %d textable mobiles (DNC checked: %s), %d credits', count($found), count($sent), $mobiles, $checked, $credits);
-        Db::run("UPDATE tracerfy_jobs SET status = 'done', matched = ?, mobiles = ?, credits = ?, cost = ?, message = ?, done_at = UTC_TIMESTAMP() WHERE id = ?",
-            [count($found), $mobiles, $credits, $cost, $msg, $j['id']]);
-        Sms::alert(sprintf('Tracerfy job %d done: %d of %d DealMachine misses found, %d new textable mobiles, $%.2f. The planner texts them as already-traced leads.',
-            $j['id'], count($found), count($sent), $mobiles, $cost), null);
-        return "job {$j['id']}: $msg";
+        $msg = (string)$j['message'];
+        Db::run("UPDATE tracerfy_jobs SET status = 'done', mobiles = ?, cost = ?, message = ?, done_at = UTC_TIMESTAMP() WHERE id = ?",
+            [$mobiles, $cost, mb_substr($msg, 0, 500), $j['id']]);
+        Sms::alert(sprintf('Tracerfy job %d done: %d of %d DealMachine misses found, %d new textable mobiles (DNC checked), $%.2f. The planner texts them as already-traced leads.',
+            $j['id'], (int)$j['matched'], (int)$j['leads'], $mobiles, $cost), null);
+        return "job {$j['id']}: done, $mobiles textable mobiles, $" . $cost;
+    }
+
+    /** A Tracerfy result CSV (download link) as rows keyed by header. */
+    private static function csv(string $url): array
+    {
+        if ($url === '') {
+            throw new \RuntimeException('Tracerfy DNC scrub finished without a download link');
+        }
+        if (self::$fake !== null) {
+            $body = (string)(self::$fake)('CSV', $url, null)['body'];
+        } else {
+            $r = Http::request('GET', $url, [], null, 90);
+            if ($r['status'] >= 400) {
+                throw new \RuntimeException("Tracerfy CSV download: HTTP {$r['status']}");
+            }
+            $body = $r['body'];
+        }
+        $lines = preg_split('/\r\n|\n|\r/', trim($body)) ?: [];
+        $head = array_map(static fn($h) => strtolower(trim((string)$h)), str_getcsv((string)array_shift($lines)));
+        $rows = [];
+        foreach ($lines as $l) {
+            if (trim($l) !== '') {
+                $v = str_getcsv($l);
+                $rows[] = array_combine($head, array_pad(array_slice($v, 0, count($head)), count($head), ''));
+            }
+        }
+        return $rows;
     }
 
     /** GET /queue/{id} with the X-Page header (10,000 records a page). */
@@ -372,7 +502,8 @@ final class Tracerfy
             }
         } catch (\Throwable $e) {
             Log::error('tracerfy dnc check: ' . $e->getMessage());
+            return "$ok of " . count($numbers) . ' (' . mb_substr($e->getMessage(), 0, 120) . ')';
         }
-        return "$ok of " . count($numbers);
+        return "$ok of " . count($numbers) . ($ok < count($numbers) ? ' (the rest unknown to DealMachine)' : '');
     }
 }
