@@ -11,3 +11,6 @@
 .idea/
 .vscode/
 __pycache__/
+
+# Client reports, invoices and handoffs (seller PII, billing): keep local, the repo is public
+/reports/
