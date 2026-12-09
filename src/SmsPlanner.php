@@ -294,6 +294,12 @@ final class SmsPlanner
         $today = $now->format('Y-m-d');
         $sendingDay = in_array((int)$now->format('N'), Sms::days(), true);
         $end = Sms::at($now, Sms::setting('sms_end'));
+        // past CSV campaigns: their numbers are checked against the SMS app once a day, any hour (free follow-ups, ready by morning)
+        $bridge = (string)Env::get('SMS_HISTORY_BRIDGE_TOKEN', '') !== '' || Sms::$bridgeFake !== null;
+        if ($bridge && Db::setting('sms_import_day') !== $today) {
+            Db::setSetting('sms_import_day', $today);
+            Sms::importCampaigns(array_column(Sms::pastCampaigns(), 'id'));
+        }
         // planning starts 2 hours before the window (7 a.m. for a 9 a.m. start): time to skip trace before the first text
         if (!$sendingDay || $now < Sms::at($now, Sms::setting('sms_start'))->modify('-2 hours')) {
             return 'not a planning time (sending days, from 2 hours before the window)';
@@ -307,13 +313,6 @@ final class SmsPlanner
             Campaigns::deleteDraft((int)$draft['id']);
             $draft = null;
         }
-        // past CSV campaigns: their numbers are checked against the SMS app once a day (free follow-ups)
-        $bridge = (string)Env::get('SMS_HISTORY_BRIDGE_TOKEN', '') !== '' || Sms::$bridgeFake !== null;
-        if ($bridge && Db::setting('sms_import_day') !== $today) {
-            Db::setSetting('sms_import_day', $today);
-            Sms::importCampaigns(array_column(Sms::pastCampaigns(), 'id'));
-        }
-
         $yields = self::yields();
         $y = array_map(static fn($r) => $r['yield'], $yields);
         Db::setSetting('sms_yields', (string)json_encode(array_map(static fn($v) => round($v, 5), $y)));
