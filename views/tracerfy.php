@@ -65,31 +65,3 @@ $labels = ['approved' => 'Approved, sending', 'submitted' => 'At Tracerfy', 'scr
   </table>
   <?php endif; ?>
 </div>
- + (n * c * price).toFixed(2) + ' (every owner found, 5 mobiles each DNC-scrubbed); usually far less.'; };
-    f.addEventListener('input', show); show();
-    f.addEventListener('submit', e => { if (!confirm('Send ' + f.n.value + ' leads to Tracerfy? ' + out.textContent)) e.preventDefault(); });
-  })();
-  </script>
-  <?php else: ?>
-  <p class="mute">Nothing to trace right now.</p>
-  <?php endif; ?>
-</div>
-
-<div class="card">
-  <h2 style="margin-top:0">Jobs</h2>
-  <?php if (!$jobs): ?><p class="mute">No Tracerfy jobs yet.</p><?php else: ?>
-  <table class="small">
-    <tr><th>#</th><th>Approved</th><th>Status</th><th>Trace</th><th class="right">Leads</th><th class="right">Found</th><th class="right">Textable mobiles</th>
-      <th class="right">Cost</th><th>Details</th><th></th></tr>
-    <?php foreach ($jobs as $j): ?>
-    <tr><td><?= (int)$j['id'] ?></td><td><?= e(when($j['approved_at'], 'M j, g:ia')) ?></td><td><?= e($labels[$j['status']] ?? $j['status']) ?></td>
-      <td><?= e($j['trace_type']) ?></td><td class="right"><?= number_format((int)$j['leads']) ?></td>
-      <td class="right"><?= $j['matched'] !== null ? number_format((int)$j['matched']) : '–' ?></td>
-      <td class="right"><?= $j['mobiles'] !== null ? number_format((int)$j['mobiles']) : '–' ?></td>
-      <td class="right"><?= $j['cost'] !== null ? e($usd((float)$j['cost'])) : '<span class="mute">≤ ' . e($usd((float)$j['max_cost'])) . '</span>' ?></td>
-      <td class="mute"><?= e((string)$j['message']) ?></td>
-      <td><?php if ($j['status'] === 'approved'): ?><form method="post" action="/tracerfy/cancel"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$j['id'] ?>"><button class="secondary">Cancel</button></form><?php endif; ?></td></tr>
-    <?php endforeach; ?>
-  </table>
-  <?php endif; ?>
-</div>
