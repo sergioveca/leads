@@ -383,12 +383,12 @@ Db::run("INSERT INTO phones (contact_id, number, phone_type, is_dnc) VALUES (?, 
 check(Tracerfy::splitName('SMITH, JOHN A') === ['John', 'Smith'] && Tracerfy::splitName('JOHN A SMITH ETAL') === ['John', 'Smith']
     && Tracerfy::norm('11986 West Outer Drive') === Tracerfy::norm('11986 W OUTER DR'), 'tracerfy: owner names and addresses normalized');
 check(Tracerfy::tick() === 'idle' && $tfCalls === [], 'tracerfy: nothing is sent without an approved job');
+$c2 = Tracerfy::approve(1, 'normal', null);
+check(Tracerfy::cancel($c2['id']) && (string)Db::val('SELECT status FROM tracerfy_jobs WHERE id = ?', [$c2['id']]) === 'cancelled', 'tracerfy: an approved job can be cancelled before it is sent');
 $job = Tracerfy::approve(100, 'advanced', null);
 $sentPids = array_column(json_decode((string)Db::val('SELECT sent FROM tracerfy_jobs WHERE id = ?', [$job['id']]), true), 'pid');
 check(in_array('S-T1.', $sentPids, true) && in_array('S-T2.', $sentPids, true) && !in_array('S-T3.', $sentPids, true) && $tfCalls === []
     && abs($job['max_cost'] - $job['leads'] * 0.04) < 0.001, 'tracerfy approve: only DealMachine misses with no textable mobile, priced at most, nothing sent yet');
-$c2 = Tracerfy::approve(1, 'normal', null);
-check(Tracerfy::cancel($c2['id']) && (string)Db::val('SELECT status FROM tracerfy_jobs WHERE id = ?', [$c2['id']]) === 'cancelled', 'tracerfy: an approved job can be cancelled before it is sent');
 Tracerfy::tick();
 check((string)Db::val('SELECT status FROM tracerfy_jobs WHERE id = ?', [$job['id']]) === 'submitted' && $tfCalls === ['POST /trace/'], 'tracerfy: the cron sends the approved job as one batch');
 Db::run('UPDATE tracerfy_jobs SET submitted_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE id = ?', [$job['id']]);
