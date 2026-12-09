@@ -1,0 +1,521 @@
+<?php
+declare(strict_types=1);
+
+namespace Leads;
+
+/**
+ * The SMS planner (docs/sms.md): every sending day it decides how to reach the goal of sms_target_leads Podio
+ * leads, and re-decides on every cron run (10 min) with what was actually sent.
+ *
+ * - Yields: expected Podio leads per text, per kind (new = first text, fu1-fu3 = follow-ups), measured over 30 days
+ *   from Leads' own texts and the SMS app's history (past-campaign imports), on top of priors.
+ * - Capacity: texts that fit in what is left of the window at the pause between texts, within the daily cap.
+ * - Free first: due follow-ups, past CSV campaigns (imported automatically), and leads already skip traced but never
+ *   texted are always sent up to capacity, best yield first. Credits are spent on new traces only to close the gap,
+ *   within the day's budget: (monthly cap - used) / sending days left in the month.
+ * - Still short: the fast pause (sms_fast_gap_min/max) for the rest of the day; then a Slack alert with the reason.
+ */
+final class SmsPlanner
+{
+    public const KINDS = ['new', 'fu1', 'fu2', 'fu3'];
+
+    /** [leads, texts] priors: first texts 1 lead per 17 (Nov 25, 2026 campaign); follow-ups assumed lower until measured. */
+    public const PRIORS = ['new' => [1, 17], 'fu1' => [1, 40], 'fu2' => [1, 60], 'fu3' => [1, 80]];
+
+    /** Average credits per traced lead and textable numbers per traced lead, before history (DealMachine: ~2 per match). */
+    private const PRIOR_CREDITS_PER_LEAD = 1.2;
+    private const PRIOR_NUMBERS_PER_LEAD = 0.6;
+
+    public static function kind(int $step): string
+    {
+        return $step <= 0 ? 'new' : 'fu' . min(3, $step);
+    }
+
+    // ------------------------------------------------------------------ what each kind of text yields
+
+    /**
+     * @return array<string, array{yield:float, leads:float, texts:int, leads_old:int, texts_old:int, leads_leads:int, texts_leads:int}>
+     */
+    public static function yields(): array
+    {
+        $out = [];
+        foreach (self::KINDS as $k) {
+            $out[$k] = ['leads_leads' => 0, 'texts_leads' => 0, 'leads_old' => 0, 'texts_old' => 0];
+        }
+        // Leads' own texts, 30 days back, at least 2 days old (time for replies and the Podio push)
+        foreach (Db::all("SELECT step, COUNT(*) AS n FROM sms_messages WHERE direction = 'outbound' AND step IS NOT NULL AND status <> 'error'
+                          AND created_at BETWEEN UTC_TIMESTAMP() - INTERVAL 30 DAY AND UTC_TIMESTAMP() - INTERVAL 2 DAY GROUP BY step") as $r) {
+            $out[self::kind((int)$r['step'])]['texts_leads'] += (int)$r['n'];
+        }
+        // each Podio push goes to the last sequence text before the seller's first reply
+        $pushed = Db::all("SELECT DISTINCT pp.phone FROM podio_pushes pp JOIN sms_threads t ON t.phone = pp.phone");
+        foreach ($pushed as $p) {
+            $firstIn = Db::val("SELECT MIN(created_at) FROM sms_messages WHERE phone = ? AND direction = 'inbound'", [$p['phone']]);
+            if (!$firstIn) {
+                continue;
+            }
+            $last = Db::one("SELECT step, created_at FROM sms_messages WHERE phone = ? AND direction = 'outbound' AND step IS NOT NULL AND status <> 'error'
+                             AND created_at <= ? ORDER BY created_at DESC, id DESC LIMIT 1", [$p['phone'], $firstIn]);
+            if ($last && strtotime($last['created_at'] . ' UTC') >= time() - 30 * 86400 && strtotime($last['created_at'] . ' UTC') <= time() - 2 * 86400) {
+                $out[self::kind((int)$last['step'])]['leads_leads']++;
+            }
+        }
+        // the SMS app's history for past-campaign numbers (checked by Sms::processImports)
+        $old = Db::all('SELECT i.texts, i.reply_step, (SELECT 1 FROM podio_pushes pp WHERE pp.phone = i.phone LIMIT 1) AS pushed
+                        FROM sms_imports i WHERE i.texts IS NOT NULL AND i.texts > 0');
+        foreach ($old as $r) {
+            for ($s = 0; $s < min(4, (int)$r['texts']); $s++) {
+                $out[self::kind($s)]['texts_old']++;
+            }
+            if ($r['pushed'] && $r['reply_step'] !== null) {
+                $out[self::kind((int)$r['reply_step'])]['leads_old']++;
+            }
+        }
+        foreach ($out as $k => &$o) {
+            [$pl, $pt] = self::PRIORS[$k];
+            $o['leads'] = $o['leads_leads'] + $o['leads_old'];
+            $o['texts'] = $o['texts_leads'] + $o['texts_old'];
+            $o['yield'] = ($o['leads'] + $pl) / ($o['texts'] + $pt);
+        }
+        unset($o);
+        return $out;
+    }
+
+    /** Yield per kind, as the planner last stored it (dispatch order uses this). */
+    public static function storedYields(): array
+    {
+        $y = json_decode((string)Db::setting('sms_yields', ''), true);
+        $out = [];
+        foreach (self::KINDS as $k) {
+            $out[$k] = is_array($y) && isset($y[$k]) ? (float)$y[$k] : self::PRIORS[$k][0] / self::PRIORS[$k][1];
+        }
+        return $out;
+    }
+
+    // ------------------------------------------------------------------ capacity and pace
+
+    /** Pause range for a pace: normal = sms_gap_min/max, fast = sms_fast_gap_min/max. */
+    public static function gaps(string $pace): array
+    {
+        $min = (int)Sms::setting($pace === 'fast' ? 'sms_fast_gap_min' : 'sms_gap_min');
+        $max = max($min, (int)Sms::setting($pace === 'fast' ? 'sms_fast_gap_max' : 'sms_gap_max'));
+        return [$min, $max];
+    }
+
+    /** Today's pace (the planner switches to fast when the goal needs it). */
+    public static function pace(): string
+    {
+        return Db::setting('sms_pace_day') === Sms::now()->format('Y-m-d') ? 'fast' : 'normal';
+    }
+
+    /** Texts that still fit today at this pace: seconds left in the window / average pause, within the daily cap. */
+    public static function capacity(string $pace, ?\DateTimeImmutable $now = null): int
+    {
+        $now ??= Sms::now();
+        if (!in_array((int)$now->format('N'), Sms::days(), true)) {
+            return 0;
+        }
+        $start = Sms::at($now, Sms::setting('sms_start'));
+        $end = Sms::at($now, Sms::setting('sms_end'));
+        $secs = max(0, $end->getTimestamp() - max($now->getTimestamp(), $start->getTimestamp()));
+        [$min, $max] = self::gaps($pace);
+        $avg = ($min + $max) / 2 + 1.0; // + ~1 s per send (Telnyx call, checks)
+        return max(0, min((int)floor($secs / $avg), (int)Sms::setting('sms_daily_cap') - Sms::sentToday()));
+    }
+
+    // ------------------------------------------------------------------ credits
+
+    /** Credits the planner may spend today: the fixed sms_credits_day, or what is left this month spread over the sending days left. */
+    public static function creditsBudget(?\DateTimeImmutable $now = null): int
+    {
+        $now ??= Sms::now();
+        $fixed = (int)Sms::setting('sms_credits_day');
+        $spentToday = self::creditsSpentToday();
+        if ($fixed > 0) {
+            $left = SkipTrace::monthlyCap(null) - SkipTrace::creditsUsedThisMonth();
+            return max(0, min($fixed, $left + $spentToday));
+        }
+        $daysLeft = 0;
+        $last = (int)$now->format('t');
+        for ($d = (int)$now->format('j'); $d <= $last; $d++) {
+            $daysLeft += in_array((int)$now->setDate((int)$now->format('Y'), (int)$now->format('n'), $d)->format('N'), Sms::days(), true) ? 1 : 0;
+        }
+        $leftThisMonth = SkipTrace::monthlyCap(null) - SkipTrace::creditsUsedThisMonth() + $spentToday; // as of this morning
+        return max(0, (int)floor($leftThisMonth / max(1, $daysLeft)));
+    }
+
+    public static function creditsSpentToday(): int
+    {
+        return (int)Db::val("SELECT COALESCE(SUM(credits_used), 0) FROM skiptrace_runs WHERE trigger_type = 'auto' AND created_at >= ?", [Sms::todayUtc()]);
+    }
+
+    /**
+     * Skip-trace rates over 60 days (with priors): credits per traced lead, textable numbers per traced lead.
+     *
+     * @return array{cpl:float, npl:float}
+     */
+    public static function traceRates(): array
+    {
+        $r = Db::one('SELECT COALESCE(SUM(credits_used), 0) AS c, COALESCE(SUM(submitted), 0) AS s FROM skiptrace_runs WHERE created_at > UTC_TIMESTAMP() - INTERVAL 60 DAY');
+        $creditsPerLead = ((float)$r['c'] + self::PRIOR_CREDITS_PER_LEAD * 20) / ((float)$r['s'] + 20);
+        $t = Db::one("SELECT COUNT(DISTINCT p.parcel_id) AS leads, COUNT(DISTINCT ph.number) AS numbers FROM properties p
+                      LEFT JOIN contacts c ON c.parcel_id = p.parcel_id LEFT JOIN phones ph ON ph.contact_id = c.id AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0
+                      WHERE p.workspace_id = 1 AND p.traced_at > UTC_TIMESTAMP() - INTERVAL 60 DAY");
+        $numbersPerLead = ((float)$t['numbers'] + self::PRIOR_NUMBERS_PER_LEAD * 20) / ((float)$t['leads'] + 20);
+        return ['cpl' => max(0.1, $creditsPerLead), 'npl' => max(0.05, $numbersPerLead)];
+    }
+
+    // ------------------------------------------------------------------ supply
+
+    /** Lead filters for leads already traced, with a textable number, never texted: free to text (any score). */
+    private static function tracedWhere(): array
+    {
+        $f = LeadQuery::filters(['ws' => Workspace::DETROIT, 'view' => 'pool', 'status' => 'new', 'min' => 0,
+            'all' => ['individual'], 'traced' => 'ready', 'texted' => 'never']);
+        return LeadQuery::where($f);
+    }
+
+    /** @return array<int, array{parcel_id:string, numbers:int}> traced, never-texted leads, best score first */
+    public static function tracedLeads(int $limit = 5000): array
+    {
+        [$w, $p] = self::tracedWhere();
+        return Db::all(
+            "SELECT p.parcel_id, (SELECT COUNT(DISTINCT ph.number) FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number
+                                  WHERE c.parcel_id = p.parcel_id AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0 AND o.id IS NULL
+                                    AND NOT EXISTS (SELECT 1 FROM campaign_numbers cn WHERE cn.phone = ph.number)
+                                    AND NOT EXISTS (SELECT 1 FROM sms_threads st WHERE st.phone = ph.number)) AS numbers
+             FROM properties p WHERE $w HAVING numbers > 0 ORDER BY p.score DESC, p.parcel_id LIMIT " . (int)$limit,
+            $p
+        );
+    }
+
+    /** Untraced leads auto mode may trace (the existing pool rules: score floor, individual owner...). */
+    public static function traceableCount(): int
+    {
+        [$w, $p] = Sms::eligibleWhere();
+        return (int)Db::val("SELECT COUNT(*) FROM properties p WHERE $w AND p.traced_at IS NULL", $p);
+    }
+
+    /** Active threads due before today's window ends, per kind. */
+    public static function dueByKind(?\DateTimeImmutable $now = null): array
+    {
+        $now ??= Sms::now();
+        $end = Sms::utc(Sms::at($now, Sms::setting('sms_end')));
+        $out = array_fill_keys(self::KINDS, 0);
+        foreach (Db::all("SELECT step, COUNT(*) AS n FROM sms_threads WHERE state = 'active' AND next_at <= ? GROUP BY step", [$end]) as $r) {
+            $out[self::kind((int)$r['step'])] += (int)$r['n'];
+        }
+        return $out;
+    }
+
+    /** Texts sent today per kind. */
+    public static function sentByKind(): array
+    {
+        $out = array_fill_keys(self::KINDS, 0);
+        foreach (Db::all("SELECT step, COUNT(*) AS n FROM sms_messages WHERE direction = 'outbound' AND step IS NOT NULL AND status <> 'error' AND created_at >= ? GROUP BY step",
+            [Sms::todayUtc()]) as $r) {
+            $out[self::kind((int)$r['step'])] += (int)$r['n'];
+        }
+        return $out;
+    }
+
+    // ------------------------------------------------------------------ the decision
+
+    /**
+     * Works out today's plan at a pace (pure arithmetic on the supply).
+     *
+     * @param array<string,float> $y yields per kind
+     * @param array<string,int> $due queued threads due today per kind
+     * @return array{expected:float, alloc:array, trace_numbers:int, traced_numbers:int, capacity:int}
+     */
+    public static function solve(float $goalLeft, int $capacity, array $y, array $due, int $tracedNumbers, int $pendingNumbers, int $traceNumbersMax): array
+    {
+        // free groups, best yield first; "traced" = leads already traced, never texted; "pending" = today's trace batch in progress
+        $groups = [];
+        foreach ($due as $k => $n) {
+            $groups[] = ['key' => "due_$k", 'yield' => $y[$k], 'supply' => $n];
+        }
+        $groups[] = ['key' => 'pending', 'yield' => $y['new'], 'supply' => $pendingNumbers];
+        $groups[] = ['key' => 'traced', 'yield' => $y['new'], 'supply' => $tracedNumbers];
+        usort($groups, static fn($a, $b) => $b['yield'] <=> $a['yield']);
+        $left = $capacity;
+        $alloc = [];
+        $expected = 0.0;
+        foreach ($groups as $g) {
+            $n = max(0, min($g['supply'], $left));
+            $alloc[$g['key']] = ['n' => $n, 'yield' => $g['yield'], 'supply' => $g['supply']];
+            $left -= $n;
+            $expected += $n * $g['yield'];
+        }
+        // close the gap with new traces: into spare capacity first, then in place of texts that yield less
+        $trace = 0;
+        $low = array_values(array_filter(array_keys($alloc), static fn($k) => $alloc[$k]['yield'] < $y['new'] && $alloc[$k]['n'] > 0));
+        usort($low, static fn($a, $b) => $alloc[$a]['yield'] <=> $alloc[$b]['yield']);
+        while ($expected < $goalLeft && $trace < $traceNumbersMax) {
+            if ($left > 0) {
+                $take = (int)min($left, $traceNumbersMax - $trace, (int)ceil(($goalLeft - $expected) / $y['new']));
+                $left -= $take;
+                $trace += $take;
+                $expected += $take * $y['new'];
+                continue;
+            }
+            $k = $low[0] ?? null;
+            if ($k === null) {
+                break; // capacity full of texts that yield as much: tracing more can't help today
+            }
+            $gain = $y['new'] - $alloc[$k]['yield'];
+            $take = (int)min($alloc[$k]['n'], $traceNumbersMax - $trace, max(1, (int)ceil(($goalLeft - $expected) / $gain)));
+            $alloc[$k]['n'] -= $take;
+            $trace += $take;
+            $expected += $take * $gain;
+            if ($alloc[$k]['n'] === 0) {
+                array_shift($low);
+            }
+        }
+        $alloc['trace'] = ['n' => $trace, 'yield' => $y['new'], 'supply' => $traceNumbersMax];
+        return ['expected' => $expected, 'alloc' => $alloc, 'trace_numbers' => $trace, 'capacity' => $capacity];
+    }
+
+    /** Today's trace batch in progress ("Auto · date" draft), if any. */
+    public static function draft(): ?array
+    {
+        return Db::one("SELECT * FROM campaigns WHERE auto = 1 AND status = 'draft' ORDER BY id DESC LIMIT 1");
+    }
+
+    /**
+     * Cron step (sms_plan): plan, queue traced leads, trace what the gap needs, set the pace, tell Slack.
+     */
+    public static function run(float $deadline): string
+    {
+        if (Sms::setting('sms_auto') !== '1') {
+            return 'planner off';
+        }
+        $now = Sms::now();
+        $today = $now->format('Y-m-d');
+        $sendingDay = in_array((int)$now->format('N'), Sms::days(), true);
+        $end = Sms::at($now, Sms::setting('sms_end'));
+        // planning starts 2 hours before the window (7 a.m. for a 9 a.m. start): time to skip trace before the first text
+        if (!$sendingDay || $now < Sms::at($now, Sms::setting('sms_start'))->modify('-2 hours')) {
+            return 'not a planning time (sending days, from 2 hours before the window)';
+        }
+        if ($now >= $end) {
+            return self::evening($today);
+        }
+        // a draft from an earlier day goes back to the pool
+        $draft = self::draft();
+        if ($draft && substr(Sms::utcToLocal($draft['created_at']), 0, 10) !== $today) {
+            Campaigns::deleteDraft((int)$draft['id']);
+            $draft = null;
+        }
+        // past CSV campaigns: their numbers are checked against the SMS app once a day (free follow-ups)
+        $bridge = (string)Env::get('SMS_HISTORY_BRIDGE_TOKEN', '') !== '' || Sms::$bridgeFake !== null;
+        if ($bridge && Db::setting('sms_import_day') !== $today) {
+            Db::setSetting('sms_import_day', $today);
+            Sms::importCampaigns(array_column(Sms::pastCampaigns(), 'id'));
+        }
+
+        $yields = self::yields();
+        $y = array_map(static fn($r) => $r['yield'], $yields);
+        Db::setSetting('sms_yields', (string)json_encode(array_map(static fn($v) => round($v, 5), $y)));
+        $goal = (int)Sms::setting('sms_target_leads');
+        $sent = self::sentByKind();
+        $expectedSent = 0.0;
+        foreach ($sent as $k => $n) {
+            $expectedSent += $n * $y[$k];
+        }
+        $goalLeft = max(0.0, $goal - $expectedSent);
+        $due = self::dueByKind($now);
+        $traced = self::tracedLeads();
+        $tracedNumbers = array_sum(array_map(static fn($r) => (int)$r['numbers'], $traced));
+        $rates = self::traceRates();
+        $budget = self::creditsBudget($now);
+        $spent = self::creditsSpentToday();
+        $hasDm = Env::get('DEALMACHINE_API_KEY', '') !== '';
+        $pendingLeads = $draft ? count(Campaigns::untraced((int)$draft['id'])) : 0;
+        $pendingNumbers = (int)round($pendingLeads * $rates['npl']);
+        $traceable = $hasDm ? max(0, self::traceableCount() - $pendingLeads) : 0;
+        // leads still affordable today (the batch in progress already counted), as textable numbers
+        $affordable = max(0, (int)floor(($budget - $spent) / $rates['cpl']) - $pendingLeads);
+        $traceMax = $hasDm ? (int)floor(min($affordable, $traceable) * $rates['npl']) : 0;
+
+        $pace = 'normal';
+        $plan = self::solve($goalLeft, self::capacity('normal', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax);
+        if ($plan['expected'] < $goalLeft - 0.01) {
+            $fast = self::solve($goalLeft, self::capacity('fast', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax);
+            if ($fast['expected'] > $plan['expected'] + 0.01) {
+                [$plan, $pace] = [$fast, 'fast'];
+            }
+        }
+        if ($pace === 'fast') {
+            Db::setSetting('sms_pace_day', $today);
+        }
+        $pace = self::pace();
+
+        // act: queue the traced leads the plan uses, start tracing what the gap needs
+        $did = [];
+        $useTraced = (int)($plan['alloc']['traced']['n'] ?? 0);
+        if ($useTraced > 0) {
+            $ids = [];
+            $nums = 0;
+            foreach ($traced as $r) {
+                if ($nums >= $useTraced) {
+                    break;
+                }
+                $ids[] = (string)$r['parcel_id'];
+                $nums += (int)$r['numbers'];
+            }
+            $q = self::queueLeads($ids, 'Auto · ' . $now->format('D M j') . ' · already traced');
+            $did[] = "queued $q numbers from already-traced leads";
+        }
+        $traceNumbers = (int)$plan['trace_numbers'];
+        if ($traceNumbers > 0 && !$draft) {
+            $leads = (int)ceil($traceNumbers / $rates['npl']);
+            $ids = Sms::pick($leads);
+            if ($ids) {
+                $cid = Campaigns::createDraft('Auto · ' . $now->format('D M j'), 'SMS planner', Sms::autoUser());
+                Db::run('UPDATE campaigns SET auto = 1, workspace_id = ? WHERE id = ?', [Workspace::DETROIT, $cid]);
+                Campaigns::add($cid, $ids, Sms::autoUser());
+                $draft = Campaigns::find($cid);
+                $did[] = 'picked ' . count($ids) . " leads to trace (~$traceNumbers numbers)";
+            }
+        }
+        if ($draft) {
+            $did[] = self::traceDraft((int)$draft['id'], $deadline, $budget);
+        }
+
+        // what the plan expects, and why it is short
+        $expected = $expectedSent + $plan['expected'];
+        $short = null;
+        if ($expected < $goal - 0.05) {
+            $why = [];
+            if (!$hasDm) {
+                $why[] = 'no DealMachine key for new traces';
+            } elseif ($traceable <= 0) {
+                $why[] = 'no untraced leads left in the pool (add data or lower the minimum score)';
+            } elseif ($budget - $spent <= 0 || $traceMax <= $plan['trace_numbers']) {
+                $need = (int)ceil(($goal - $expected) / max(0.0001, $y['new']) / $rates['npl'] * $rates['cpl']);
+                $why[] = "today's credits budget (" . number_format($budget) . "); about " . number_format($need) . ' more credits would close it';
+            }
+            if ($plan['capacity'] <= array_sum(array_map(static fn($a) => $a['n'], $plan['alloc']))) {
+                $why[] = 'texts that fit in the window (' . number_format($plan['capacity']) . ' at the ' . $pace . ' pause)';
+            }
+            $short = 'short by ' . number_format($goal - $expected, 1) . ' leads: ' . ($why ? implode('; ', $why) : 'not enough to text');
+        }
+        $detail = ['yields' => $yields, 'sent' => $sent, 'due' => $due, 'alloc' => $plan['alloc'], 'traced_numbers' => $tracedNumbers,
+            'credits_per_lead' => round($rates['cpl'], 2), 'numbers_per_lead' => round($rates['npl'], 2), 'traceable' => $traceable, 'did' => $did];
+        Db::run(
+            'INSERT INTO sms_plans (day, goal, expected, expected_sent, capacity, pace, credits_budget, credits_spent, short_reason, detail, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
+             ON DUPLICATE KEY UPDATE goal = VALUES(goal), expected = VALUES(expected), expected_sent = VALUES(expected_sent), capacity = VALUES(capacity), pace = VALUES(pace),
+               credits_budget = VALUES(credits_budget), credits_spent = VALUES(credits_spent), short_reason = VALUES(short_reason), detail = VALUES(detail), updated_at = UTC_TIMESTAMP()',
+            [$today, $goal, round($expected, 2), round($expectedSent, 2), $plan['capacity'], $pace, $budget, self::creditsSpentToday(), $short, json_encode($detail)]
+        );
+        $line = self::line($today);
+        if (Db::setting('sms_plan_said') !== $today) {
+            Db::setSetting('sms_plan_said', $today);
+            Sms::alert("Today's plan: $line", null);
+        } elseif ($short !== null && (int)$now->format('G') >= 9) {
+            Sms::alert("Behind on today's goal: $short.", 'plan_short');
+        }
+        if ($did) {
+            Sms::workerWatchdog();
+        }
+        return $line . ($did ? ' · ' . implode(' · ', $did) : '');
+    }
+
+    /** Puts leads in a campaign and queues their numbers at once (no approval). */
+    private static function queueLeads(array $ids, string $name): int
+    {
+        if (!$ids) {
+            return 0;
+        }
+        $cid = Campaigns::createDraft($name, 'SMS planner', Sms::autoUser());
+        Db::run('UPDATE campaigns SET auto = 1, workspace_id = ? WHERE id = ?', [Workspace::DETROIT, $cid]);
+        Campaigns::add($cid, $ids, Sms::autoUser());
+        $r = Sms::startCampaign($cid, Sms::autoUser(), 'https://leads.4-return.com');
+        if ($r['numbers'] === 0) {
+            Campaigns::deleteDraft($cid);
+        }
+        Auth::audit('sms_plan_queue', "campaign $cid: {$r['queued']} queued (already traced)", null);
+        return $r['queued'];
+    }
+
+    /** Skip traces today's batch within the credits budget, then queues it. */
+    private static function traceDraft(int $cid, float $deadline, int $budget): string
+    {
+        $traced = 0;
+        while (microtime(true) < $deadline - 20) {
+            $ids = Campaigns::untraced($cid, 100);
+            if (!$ids) {
+                break;
+            }
+            $left = min($budget - self::creditsSpentToday(), SkipTrace::monthlyCap(null) - SkipTrace::creditsUsedThisMonth());
+            if ($left < 2) {
+                foreach (Campaigns::untraced($cid) as $pid) {
+                    Campaigns::remove($cid, $pid); // over today's budget: back to the pool
+                }
+                break;
+            }
+            $ids = array_slice($ids, 0, max(1, intdiv($left, 2)));
+            $r = SkipTrace::trace($ids, null, null, 'auto');
+            $traced += (int)$r['submitted'];
+            if ((int)$r['submitted'] === 0) {
+                foreach ($ids as $pid) {
+                    Campaigns::remove($cid, $pid); // DealMachine took none (no address, looked up before...)
+                }
+            }
+        }
+        if (Campaigns::untraced($cid, 1)) {
+            return "tracing batch $cid: $traced traced, more next run";
+        }
+        Campaigns::removeUntextable($cid);
+        $r = Sms::startCampaign($cid, Sms::autoUser(), 'https://leads.4-return.com');
+        if ($r['numbers'] === 0) {
+            Campaigns::deleteDraft($cid);
+            return "batch $cid: no textable numbers after tracing";
+        }
+        Auth::audit('sms_auto_start', "campaign $cid: {$r['queued']} queued", null);
+        return "batch $cid traced and queued: {$r['queued']} numbers";
+    }
+
+    /** One line for Slack and the page. */
+    public static function line(string $day): string
+    {
+        $p = Db::one('SELECT * FROM sms_plans WHERE day = ?', [$day]);
+        if (!$p) {
+            return 'no plan yet';
+        }
+        $d = json_decode((string)$p['detail'], true) ?: [];
+        $alloc = $d['alloc'] ?? [];
+        $fu = 0;
+        $first = 0;
+        foreach ($alloc as $k => $a) {
+            if (str_starts_with($k, 'due_fu')) {
+                $fu += (int)$a['n'];
+            } else {
+                $first += (int)$a['n'];
+            }
+        }
+        $sentTotal = array_sum($d['sent'] ?? []);
+        return 'goal ' . (int)$p['goal'] . ' leads · expected ' . number_format((float)$p['expected'], 1)
+            . ' · ' . number_format($sentTotal) . ' sent, ' . number_format($fu + $first) . ' more planned (' . number_format($fu) . ' follow-ups, ' . number_format($first) . ' first texts'
+            . ((int)($alloc['trace']['n'] ?? 0) > 0 ? ', ' . number_format((int)$alloc['trace']['n']) . ' from new traces' : '') . ')'
+            . ' · pace ' . $p['pace'] . ' · credits ' . number_format((int)$p['credits_spent']) . ' of ' . number_format((int)$p['credits_budget'])
+            . ($p['short_reason'] ? ' · ' . $p['short_reason'] : '');
+    }
+
+    /** After the window: the day's result in Slack, once. */
+    private static function evening(string $today): string
+    {
+        if (Db::setting('sms_evening_said') === $today || !Db::one('SELECT 1 FROM sms_plans WHERE day = ?', [$today])) {
+            return 'day done';
+        }
+        Db::setSetting('sms_evening_said', $today);
+        $s = Sms::stats();
+        $y = array_map(static fn($v) => number_format(100 * (float)$v, 1) . '%', self::storedYields());
+        $text = "Today: {$s['sent_today']} texts ({$s['first_today']} first texts), {$s['replies_today']} replies, {$s['podio_today']} sent to Podio (goal "
+            . Sms::setting('sms_target_leads') . '; replies keep coming tonight). Leads per text: first ' . $y['new'] . ', follow-ups ' . $y['fu1'] . ' / ' . $y['fu2'] . ' / ' . $y['fu3'] . '.';
+        Sms::alert($text, null);
+        return 'evening summary sent';
+    }
+}

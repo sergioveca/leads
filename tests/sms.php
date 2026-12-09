@@ -14,6 +14,7 @@ use Leads\Campaigns;
 use Leads\Db;
 use Leads\Env;
 use Leads\Sms;
+use Leads\SmsPlanner;
 use Leads\Telnyx;
 
 if (!str_contains((string)Env::get('DB_DATABASE'), 'test')) {
@@ -62,7 +63,7 @@ $addLead('S-5.', '500 MAIN', 'Eve', '3135559005');
 $addLead('S-6.', '600 MAIN', 'Fay', '3135559006');
 $addLead('S-7.', '700 MAIN', 'Gus', '3135559007');
 foreach (['sms_min_stack' => '0', 'sms_explore_pct' => '0', 'sms_enabled' => '1', 'sms_days' => '1,2,3,4,5,6,7', 'sms_start' => '00:00', 'sms_end' => '23:59',
-          'sms_max_per_run' => '60', 'sms_pace' => '0', 'sms_daily_cap' => '900', 'sms_auto' => '0', 'sms_auto_approval' => '1', 'sms_plan_hour' => '0'] as $k => $v) {
+          'sms_daily_cap' => '900', 'sms_auto' => '0'] as $k => $v) {
     Db::setSetting($k, $v);
 }
 $picked = Sms::pick(10);
@@ -193,19 +194,42 @@ check($sentTo === [] && Db::val("SELECT CONCAT(state, '/', stop_reason) FROM sms
 check(Sms::render(2, ['first_name' => '', 'address' => '9 Elm St, Detroit']) === 'Hi, checking back on 9 Elm St, are you open to receiving an offer on it?', 'no first name: "Hi"');
 check(count(Sms::threads('replies')) === 2 && count(Sms::messages('3135559005')) === 3, 'inbox lists replies; thread has every text');
 
-// ---------------------------------------------------------------- volume, alerts, auto mode
-$v = Sms::volume();
-check($v['volume'] === 100 && $v['ramp_cap'] === 100, 'volume: 15 leads at 1 in 17 = 255, capped at 100 in the first week: ' . json_encode($v));
+// ---------------------------------------------------------------- alerts, the planner
 check(Sms::alert('test alert', 'test') === 'test' && Sms::alert('test alert', 'test') === null && Sms::alerts()[0]['text'] === 'test alert', 'alerts: once a day per kind, kept for the page');
+
+// solve(): free texts first, best yield first; new traces only to close the gap, first into spare room, then in place of weaker texts
+$y = ['new' => 0.05, 'fu1' => 0.02, 'fu2' => 0.01, 'fu3' => 0.005];
+$due = ['new' => 0, 'fu1' => 50, 'fu2' => 0, 'fu3' => 0];
+$p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 1000);
+check($p['trace_numbers'] === 70 && abs($p['expected'] - 5.0) < 0.001 && $p['alloc']['traced']['n'] === 30 && $p['alloc']['due_fu1']['n'] === 0,
+    'solve: 30 traced + 20 traces in spare room, then 50 traces in place of follow-ups (5.0 leads): ' . json_encode($p));
+$p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 0);
+check($p['trace_numbers'] === 0 && abs($p['expected'] - 2.5) < 0.001 && $p['alloc']['due_fu1']['n'] === 50, 'solve without credits: free texts only (2.5 leads)');
+$p = SmsPlanner::solve(1, 100, $y, $due, 30, 0, 1000);
+check($p['trace_numbers'] === 0 && $p['alloc']['due_fu1']['n'] === 50, 'solve: goal met with free texts: no credits spent, every free text still sent');
+check(SmsPlanner::capacity('fast') > SmsPlanner::capacity('normal') && SmsPlanner::capacity('normal') > 0, 'capacity: the fast pause fits more texts');
+
+// yields: a Podio push counts for the text the seller answered (follow-up 1 here)
+Db::run("INSERT INTO sms_threads (phone, workspace_id, step, state, created_at) VALUES ('3135559009', 1, 2, 'replied', UTC_TIMESTAMP())");
+Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, created_at) VALUES
+         ('3135559009', 'outbound', 'a', 0, 'delivered', UTC_TIMESTAMP() - INTERVAL 6 DAY),
+         ('3135559009', 'outbound', 'b', 1, 'delivered', UTC_TIMESTAMP() - INTERVAL 3 DAY),
+         ('3135559009', 'inbound', 'yes', NULL, 'received', UTC_TIMESTAMP() - INTERVAL 3 DAY + INTERVAL 1 HOUR)");
+Db::run("INSERT INTO podio_pushes (parcel_id, phone, created_at) VALUES ('S-9.', '3135559009', UTC_TIMESTAMP())");
+$yl = SmsPlanner::yields();
+check($yl['fu1']['leads_leads'] === 1 && $yl['fu1']['texts_leads'] === 1 && $yl['new']['leads_leads'] === 0 && $yl['new']['texts_leads'] === 1
+    && abs($yl['fu1']['yield'] - 2 / 41) < 0.0001, 'yields: push credited to follow-up 1, on top of the prior: ' . json_encode($yl['fu1']));
+
+// run(): no approval, already-traced leads queued at once; short without DealMachine, and says why
 Db::setSetting('sms_auto', '1');
-Db::run("DELETE FROM settings WHERE `key` = 'sms_auto_built'");
-$out = Sms::autoRun(microtime(true) + 30);
-$draft = Sms::autoDraft();
-check($draft !== null && str_contains($out, 'waiting for approval') && (int)Db::val('SELECT COUNT(*) FROM campaign_leads WHERE campaign_id = ?', [$draft['id']]) === 2, 'auto mode: batch of the 2 eligible leads waits for approval: ' . $out);
-check(str_contains(Sms::autoRun(microtime(true) + 30), 'waiting for approval') && Db::setting('sms_auto_built') === Sms::now()->format('Y-m-d'), 'one batch a day');
-$r = Sms::startCampaign((int)$draft['id'], $admin, 'https://leads.test');
-check($r['queued'] === 2 && Sms::autoDraft() === null, 'approve: 2 numbers queued');
-Db::setSetting('sms_auto_approval', '0');
+Env::set('DEALMACHINE_API_KEY', '');
+$out = SmsPlanner::run(microtime(true) + 30);
+$plan = Db::one('SELECT * FROM sms_plans WHERE day = ?', [Sms::now()->format('Y-m-d')]);
+check(str_contains($out, 'queued 2 numbers from already-traced leads') && (int)Db::val("SELECT COUNT(*) FROM sms_threads WHERE phone IN ('3135559006', '3135559007') AND state = 'active'") === 2,
+    'planner: the 2 traced, never-texted leads are queued with no approval: ' . $out);
+check($plan && str_contains((string)$plan['short_reason'], 'DealMachine') && (int)$plan['goal'] === 15, 'planner: short of 15 and says why: ' . ($plan['short_reason'] ?? ''));
+check(!str_contains(SmsPlanner::run(microtime(true) + 30), 'already-traced'), 'planner: nothing queued twice');
+Db::run('DELETE FROM sms_plans');
 
 // ---------------------------------------------------------------- always-on sender
 check(strlen(Sms::workerToken()) === 64 && Sms::workerToken() === Sms::workerToken(), 'sender token is stable');
@@ -243,6 +267,9 @@ check(abs(strtotime($t1['anchor_at'] . ' UTC') - (time() - 3 * 86400)) < 120, 's
 check(str_contains(Sms::render(1, $t1), 'again'), 'imported thread gets the day 3 message next');
 check($imp['3135559102']['state'] === 'skipped' && $imp['3135559102']['result'] === 'replied in the SMS app' && !Db::val("SELECT 1 FROM sms_threads WHERE phone = '3135559102'"), 'replied in the SMS app: left out');
 check($imp['3135559103']['state'] === 'skipped' && $imp['3135559103']['result'] === 'no texts in the SMS app', 'no history in the SMS app: left out');
+$st = Db::all("SELECT phone, texts, reply_step FROM sms_imports WHERE phone IN ('3135559101', '3135559102') ORDER BY phone");
+check((int)$st[0]['texts'] === 1 && $st[0]['reply_step'] === null && (int)$st[1]['texts'] === 1 && (string)$st[1]['reply_step'] === '0',
+    'SMS app history recorded for the planner: texts before the reply, and which text was answered');
 check($imp['3135559104']['state'] === 'pending' && str_contains($msg, 'not reachable'), 'SMS app unreachable: stays pending for the next run');
 Sms::$bridgeFake = null;
 Db::run('DELETE FROM sms_imports');

@@ -545,9 +545,10 @@ switch (true) {
         $filter = in_array($_GET['f'] ?? '', ['replies', 'unread', 'active', 'stopped', 'all'], true) ? (string)$_GET['f'] : 'replies';
         View::render('sms', [
             'filter' => $filter, 'threads' => \Leads\Sms::threads($filter), 'stats' => \Leads\Sms::stats(), 'settings' => \Leads\Sms::settings(),
-            'volume' => \Leads\Sms::volume(), 'pool' => \Leads\Sms::poolSize(), 'draft' => \Leads\Sms::autoDraft(), 'alerts' => \Leads\Sms::alerts(),
+            'plan' => Db::one('SELECT * FROM sms_plans WHERE day = ?', [\Leads\Sms::now()->format('Y-m-d')]), 'pool' => \Leads\Sms::poolSize(),
+            'draft' => \Leads\SmsPlanner::draft(), 'alerts' => \Leads\Sms::alerts(),
             'configured' => \Leads\Telnyx::configured(), 'inWindow' => \Leads\Sms::inWindow(),
-            'job' => Db::one("SELECT * FROM job_state WHERE job = 'sms_send'"), 'autoJob' => Db::one("SELECT * FROM job_state WHERE job = 'sms_auto'"),
+            'job' => Db::one("SELECT * FROM job_state WHERE job = 'sms_send'"), 'autoJob' => Db::one("SELECT * FROM job_state WHERE job = 'sms_plan'"),
             'past' => \Leads\Sms::pastCampaigns(), 'skips' => \Leads\Sms::importSkips(),
             'bridge' => (string)\Leads\Env::get('SMS_HISTORY_BRIDGE_TOKEN', '') !== '',
         ], 'SMS');
@@ -568,20 +569,6 @@ switch (true) {
         Auth::audit('sms_settings', 'sending ' . (\Leads\Sms::setting('sms_enabled') === '1' ? 'on' : 'off') . ', auto ' . (\Leads\Sms::setting('sms_auto') === '1' ? 'on' : 'off'));
         \Leads\Sms::workerWatchdog(); // turning sending on starts the sender right away
         View::flash('SMS settings saved.' . ($was !== \Leads\Sms::setting('sms_enabled') ? ' Sending is now ' . (\Leads\Sms::setting('sms_enabled') === '1' ? 'ON.' : 'OFF.') : ''));
-        View::redirect('/sms');
-
-    case $path === '/sms/approve' && $method === 'POST':
-        Auth::require(true);
-        $cid = (int)($_POST['id'] ?? 0);
-        $c = Campaigns::find($cid);
-        if (!$c || $c['status'] !== 'draft' || (int)$c['auto'] !== 1) {
-            View::flash('That batch is no longer waiting.', 'err');
-            View::redirect('/sms');
-        }
-        $r = \Leads\Sms::startCampaign($cid, $user, $baseUrl);
-        \Leads\Sms::workerWatchdog();
-        Auth::audit('sms_auto_approved', "campaign $cid: {$r['queued']} queued");
-        View::flash("Approved: {$r['queued']} numbers queued for today.");
         View::redirect('/sms');
 
     case $path === '/sms/thread':

@@ -59,7 +59,7 @@ final class Jobs
         $this->every('sms_forward_retry', 240, fn() => Sms::retryForwards(microtime(true) + 20), 25);
         $this->every('sms_checks', 3600, fn() => Sms::checks(), 10);
         if (Sms::setting('sms_auto') === '1') {
-            $this->step('sms_auto', fn() => Sms::autoRun(microtime(true) + min(120, $this->left() - 30)), 60);
+            $this->step('sms_plan', fn() => SmsPlanner::run(microtime(true) + min(120, $this->left() - 30)), 60);
         }
         $this->step('treasurer', fn() => 'imported ' . Treasurer::import(20000) . ' rows', 10);
         $this->daily('treasurer_watch', fn() => Treasurer::watch());

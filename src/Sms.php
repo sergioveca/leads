@@ -12,8 +12,8 @@ namespace Leads;
  *   every setting is on the SMS page) and capped per day.
  * - Telnyx webhooks land on /telnyx/webhook; every event is also forwarded unchanged to the current SMS app
  *   (TELNYX_FORWARD_URL), which keeps posting the Slack cards. Failed forwards are retried by the cron.
- * - Auto mode picks each sending day's new contacts from the lead pool, skip traces them, and (after approval,
- *   if required) texts them, aiming for sms_target_leads leads a day.
+ * - The planner (SmsPlanner) decides every sending day how to reach sms_target_leads Podio leads: free follow-ups and
+ *   already-traced leads first, new skip traces within the credits budget, and a faster pause when needed.
  */
 final class Sms
 {
@@ -31,22 +31,18 @@ final class Sms
         'sms_days' => '1,2,3,4,5',       // ISO weekdays (1 = Monday)
         'sms_start' => '09:00',          // Detroit time
         'sms_end' => '17:00',
-        'sms_daily_cap' => '900',        // every text of the day (T-Mobile allows the whole 10DLC brand 2,000 a day)
-        'sms_max_per_run' => '60',       // per cron run (every 10 minutes)
-        'sms_pace' => '1',               // 1 = spread the day's due texts over the window; 0 = send them as fast as allowed
+        'sms_daily_cap' => '2000',       // every text of the day (T-Mobile allows the whole 10DLC brand 2,000 a day)
         'sms_gap_min' => '5',            // random pause between two texts, in seconds (the SMS app's rhythm: 5-35 s, median 20 s);
-        'sms_gap_max' => '35',           // 0 and 0 = no pause (0.3 s). bin/sms.php sends every minute with these gaps
+        'sms_gap_max' => '35',           // 0 and 0 = no pause (0.3 s)
+        'sms_fast_gap_min' => '3',       // the pause on days the planner needs more texts to reach the goal
+        'sms_fast_gap_max' => '20',
         'sms_followup_days' => '3,7,14', // days after the first text
-        'sms_auto' => '0',               // auto mode: pick, trace and queue new contacts every sending day
-        'sms_auto_approval' => '1',      // 1 = each day's batch waits for "Approve and send"
-        'sms_target_leads' => '15',      // leads a day auto mode aims for
-        'sms_new_min' => '50',           // new contacts a day, lower bound
-        'sms_new_max' => '255',          // upper bound
-        'sms_ramp' => '100,180',         // upper bound in the 1st and 2nd week of auto mode (5 sending days each)
-        'sms_min_score' => '50',         // lead score a lead needs to be picked (scores stack the signals)
+        'sms_auto' => '0',               // the planner (SmsPlanner): decides, traces and queues every sending day, no approval
+        'sms_target_leads' => '15',      // Podio leads a day the planner aims for (at least)
+        'sms_credits_day' => '0',        // DealMachine credits the planner may spend a day; 0 = monthly cap left / sending days left
+        'sms_min_score' => '50',         // lead score a lead needs to be traced for texting (already-traced leads: any score)
         'sms_min_stack' => '0',          // motivators a lead needs on top (0 = score only)
-        'sms_explore_pct' => '20',       // share of the batch picked at random among eligible leads (learning)
-        'sms_plan_hour' => '7',          // Detroit hour when the day's batch is built
+        'sms_explore_pct' => '20',       // share of new traces picked at random among eligible leads (learning)
     ];
 
     public const STOP_WORDS = ['STOP', 'STOPALL', 'STOP ALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REMOVE', 'OPTOUT', 'OPT OUT', 'REVOKE'];
@@ -85,8 +81,6 @@ final class Sms
         $int = static fn(string $k, int $min, int $max) => Db::setSetting($k, (string)max($min, min($max, (int)($in[$k] ?? self::DEFAULTS[$k]))));
         Db::setSetting('sms_enabled', !empty($in['sms_enabled']) ? '1' : '0');
         Db::setSetting('sms_auto', !empty($in['sms_auto']) ? '1' : '0');
-        Db::setSetting('sms_auto_approval', !empty($in['sms_auto_approval']) ? '1' : '0');
-        Db::setSetting('sms_pace', !empty($in['sms_pace']) ? '1' : '0');
         $days = array_values(array_unique(array_filter(array_map('intval', (array)($in['sms_days'] ?? [])), static fn($d) => $d >= 1 && $d <= 7)));
         sort($days);
         Db::setSetting('sms_days', implode(',', $days));
@@ -109,19 +103,19 @@ final class Sms
         if ((int)self::setting('sms_gap_max') < (int)self::setting('sms_gap_min')) {
             Db::setSetting('sms_gap_max', self::setting('sms_gap_min'));
         }
-        $int('sms_max_per_run', 1, 300);
+        $int('sms_fast_gap_min', 0, 120);
+        $int('sms_fast_gap_max', 0, 300);
+        if ((int)self::setting('sms_fast_gap_max') < (int)self::setting('sms_fast_gap_min')) {
+            Db::setSetting('sms_fast_gap_max', self::setting('sms_fast_gap_min'));
+        }
         $int('sms_target_leads', 1, 200);
-        $int('sms_new_min', 0, 2000);
-        $int('sms_new_max', 0, 2000);
+        $int('sms_credits_day', 0, 20000);
         $int('sms_min_stack', 0, 6);
         $int('sms_min_score', 0, 100);
         $int('sms_explore_pct', 0, 100);
-        $int('sms_plan_hour', 0, 12);
         $fu = array_values(array_filter(array_map('intval', preg_split('/[^\d]+/', (string)($in['sms_followup_days'] ?? '')) ?: []), static fn($d) => $d > 0 && $d <= 90));
         sort($fu);
         Db::setSetting('sms_followup_days', implode(',', array_slice(array_unique($fu), 0, 3)));
-        $ramp = array_values(array_filter(array_map('intval', preg_split('/[^\d]+/', (string)($in['sms_ramp'] ?? '')) ?: []), static fn($d) => $d > 0));
-        Db::setSetting('sms_ramp', implode(',', array_slice($ramp, 0, 4)));
         foreach (array_keys(self::TEMPLATES) as $i) {
             $t = trim(str_replace(["\r\n", "\r"], "\n", (string)($in["sms_tpl_$i"] ?? '')));
             Db::setSetting("sms_tpl_$i", $t !== '' ? mb_substr($t, 0, 480) : self::TEMPLATES[$i]);
@@ -149,12 +143,12 @@ final class Sms
         return $days . ' ' . $t(self::setting('sms_start')) . '–' . $t(self::setting('sms_end')) . ' Detroit time';
     }
 
-    private static function days(): array
+    public static function days(): array
     {
         return array_map('intval', array_filter(explode(',', self::setting('sms_days'))));
     }
 
-    private static function at(\DateTimeImmutable $day, string $hhmm): \DateTimeImmutable
+    public static function at(\DateTimeImmutable $day, string $hhmm): \DateTimeImmutable
     {
         [$h, $m] = array_map('intval', explode(':', $hhmm) + [1 => 0]);
         return $day->setTime($h, $m);
@@ -195,13 +189,13 @@ final class Sms
         return $t;
     }
 
-    private static function utc(\DateTimeImmutable $t): string
+    public static function utc(\DateTimeImmutable $t): string
     {
         return $t->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
     }
 
     /** UTC start of today in Detroit, for "today" counts. */
-    private static function todayUtc(): string
+    public static function todayUtc(): string
     {
         return self::utc(self::now()->setTime(0, 0));
     }
@@ -408,14 +402,13 @@ final class Sms
         if ($due === 0) {
             return 'nothing due';
         }
-        $minutesLeft = max(1, (int)ceil((self::at($now, self::setting('sms_end'))->getTimestamp() - $now->getTimestamp()) / 60));
-        $runsLeft = max(1, (int)ceil($minutesLeft / 10) - 1);
-        $gapMin = (int)self::setting('sms_gap_min');
-        $gapMax = max($gapMin, (int)self::setting('sms_gap_max'));
-        // with pauses between texts the pause itself spreads them out: each run sends what fits before its deadline
-        $quota = min((int)self::setting('sms_max_per_run'), $capLeft,
-            self::setting('sms_pace') === '1' && $gapMax === 0 ? max(1, (int)ceil($due / $runsLeft)) : $due);
-        $threads = Db::all("SELECT * FROM sms_threads WHERE state = 'active' AND next_at <= UTC_TIMESTAMP() ORDER BY step DESC, next_at, phone LIMIT " . (int)$quota);
+        // the planner's pace for today (normal, or fast when the goal needs more texts)
+        [$gapMin, $gapMax] = SmsPlanner::gaps(SmsPlanner::pace());
+        // the pause spreads the texts out: each run sends what fits before its deadline, best expected yield first
+        $quota = min(500, $capLeft, $due);
+        $y = SmsPlanner::storedYields();
+        $order = sprintf('CASE step WHEN 0 THEN %F WHEN 1 THEN %F WHEN 2 THEN %F ELSE %F END DESC', $y['new'], $y['fu1'], $y['fu2'], $y['fu3']);
+        $threads = Db::all("SELECT * FROM sms_threads WHERE state = 'active' AND next_at <= UTC_TIMESTAMP() ORDER BY $order, next_at, phone LIMIT " . (int)$quota);
         $sent = $follow = $stopped = $failed = 0;
         $note = '';
         foreach ($threads as $t) {
@@ -756,6 +749,13 @@ final class Sms
             $why = Db::val('SELECT 1 FROM sms_threads WHERE phone = ?', [$phone]) ? 'already in a Leads sequence'
                 : self::blocker(['phone' => $phone, 'parcel_id' => $r['parcel_id']]);
             $out = [];
+            if (in_array($why, ['podio', 'reply', 'delivered'], true)) {
+                // left out anyway, but its history tells the planner which text got the reply (follow-up yields)
+                $msgs = self::bridgeMessages($phone);
+                if ($msgs !== null) {
+                    self::importStats($phone, $msgs);
+                }
+            }
             if ($why === null) {
                 $msgs = self::bridgeMessages($phone);
                 if ($msgs === null) {
@@ -766,6 +766,7 @@ final class Sms
                 $in = array_filter($msgs, static fn($m) => in_array(strtolower((string)($m['direction'] ?? '')), self::BRIDGE_INBOUND, true));
                 $out = array_values(array_filter($msgs, static fn($m) => !in_array(strtolower((string)($m['direction'] ?? '')), self::BRIDGE_INBOUND, true)));
                 usort($out, static fn($a, $b) => strcmp((string)($a['created_at'] ?? ''), (string)($b['created_at'] ?? '')));
+                self::importStats($phone, $msgs);
                 if ($in) {
                     $why = 'replied in the SMS app';
                 } elseif (!$out) {
@@ -807,6 +808,25 @@ final class Sms
             $queued++;
         }
         return "checked " . ($queued + $skipped) . ": $queued queued for follow-up, $skipped skipped" . $note;
+    }
+
+    /**
+     * Records what the SMS app's history says about a number: texts it got before its first reply (all of them if it
+     * never replied) and which text (0-3) the reply answered. SmsPlanner::yields() turns this into lead rates per text.
+     */
+    private static function importStats(string $phone, array $msgs): void
+    {
+        usort($msgs, static fn($a, $b) => strcmp((string)($a['created_at'] ?? ''), (string)($b['created_at'] ?? '')));
+        $texts = 0;
+        $replyStep = null;
+        foreach ($msgs as $m) {
+            if (in_array(strtolower((string)($m['direction'] ?? '')), self::BRIDGE_INBOUND, true)) {
+                $replyStep = $texts > 0 ? min(3, $texts - 1) : null;
+                break;
+            }
+            $texts++;
+        }
+        Db::run('UPDATE sms_imports SET texts = ?, reply_step = ? WHERE phone = ?', [min(255, $texts), $replyStep, $phone]);
     }
 
     /** A bridge timestamp (ISO 8601 or "Y-m-d H:i:s", UTC) as UTC "Y-m-d H:i:s". */
@@ -852,37 +872,13 @@ final class Sms
     // ------------------------------------------------------------------ auto mode
 
     /** System user for the drafts auto mode builds. */
-    private static function autoUser(): array
+    public static function autoUser(): array
     {
         return ['id' => null, 'role' => 'admin', 'client_id' => null, 'email' => 'auto mode'];
     }
 
-    /**
-     * New contacts for today: target leads / measured reply-to-lead rate (prior: 1 lead per 17 new contacts,
-     * campaign of Nov 25, 2026), within [sms_new_min, sms_new_max] and the ramp of the first weeks.
-     *
-     * @return array{volume:int, rate:float, new_21d:int, leads_21d:int, sending_days:int, ramp_cap:?int}
-     */
-    public static function volume(): array
-    {
-        $new = (int)Db::val("SELECT COUNT(*) FROM sms_messages WHERE direction = 'outbound' AND step = 0 AND status <> 'error' AND created_at > UTC_TIMESTAMP() - INTERVAL 21 DAY");
-        $leads = (int)Db::val("SELECT COUNT(DISTINCT pp.phone) FROM podio_pushes pp JOIN sms_threads t ON t.phone = pp.phone
-                               WHERE t.imported = 0 AND t.first_sent_at > UTC_TIMESTAMP() - INTERVAL 21 DAY");
-        $rate = ($leads + 1) / ($new + 17);
-        $need = (int)ceil((int)self::setting('sms_target_leads') / $rate);
-        $days = (int)Db::val("SELECT COUNT(DISTINCT DATE(CONVERT_TZ(created_at, '+00:00', '-05:00'))) FROM sms_messages WHERE direction = 'outbound' AND step = 0 AND status <> 'error'");
-        $ramp = array_map('intval', array_filter(explode(',', self::setting('sms_ramp'))));
-        $rampCap = $ramp[intdiv($days, 5)] ?? null;
-        $max = (int)self::setting('sms_new_max');
-        if ($rampCap !== null) {
-            $max = min($max, $rampCap);
-        }
-        $v = max((int)self::setting('sms_new_min'), min($max, $need));
-        return ['volume' => $v, 'rate' => $rate, 'new_21d' => $new, 'leads_21d' => $leads, 'sending_days' => $days, 'ramp_cap' => $rampCap];
-    }
-
     /** Leads auto mode may pick: Home Detroit pool, status New, individual owner, score floor (+ motivators), never in a campaign. */
-    private static function eligibleWhere(): array
+    public static function eligibleWhere(): array
     {
         $f = LeadQuery::filters(['ws' => Workspace::DETROIT, 'view' => 'pool', 'status' => 'new', 'min' => (int)self::setting('sms_min_score'),
             'all' => ['individual'], 'stack' => (int)self::setting('sms_min_stack'), 'texted' => 'never']);
@@ -919,121 +915,7 @@ final class Sms
         return $top;
     }
 
-    /** Today's auto draft (built this morning), if any. */
-    public static function autoDraft(): ?array
-    {
-        return Db::one("SELECT * FROM campaigns WHERE auto = 1 AND status = 'draft' ORDER BY id DESC LIMIT 1");
-    }
-
-    /**
-     * Cron step for auto mode, on sending days: builds the day's draft after sms_plan_hour, skip traces it,
-     * drops leads without a textable mobile, then queues it (or waits for approval and says so in Slack).
-     */
-    public static function autoRun(float $deadline): string
-    {
-        if (self::setting('sms_auto') !== '1') {
-            return 'auto mode off';
-        }
-        $now = self::now();
-        $today = $now->format('Y-m-d');
-        $draft = self::autoDraft();
-        if ($draft && substr(self::utcToLocal($draft['created_at']), 0, 10) !== $today) {
-            // yesterday's batch was never approved: its leads go back to the pool
-            Campaigns::deleteDraft((int)$draft['id']);
-            self::alert("Yesterday's auto batch “{$draft['name']}” was not approved; its leads went back to the pool.", 'stale_batch');
-            $draft = null;
-        }
-        if (!$draft) {
-            if (Db::setting('sms_auto_built') === $today || !in_array((int)$now->format('N'), self::days(), true) || (int)$now->format('G') < (int)self::setting('sms_plan_hour')
-                || $now >= self::at($now, self::setting('sms_end'))) {
-                return 'no batch to build now';
-            }
-            $vol = self::volume();
-            $ready = (int)Db::val("SELECT COUNT(*) FROM sms_threads WHERE state = 'active' AND step = 0");
-            $n = max(0, $vol['volume'] - $ready); // first texts still queued count toward today
-            Db::setSetting('sms_auto_built', $today);
-            if ($n === 0) {
-                return "batch skipped: $ready first texts already queued";
-            }
-            $ids = self::pick($n);
-            if (!$ids) {
-                self::alert('Auto mode: no eligible leads left in the Home Detroit pool. Add data or loosen the auto-mode filters.', 'pool_empty');
-                return 'no eligible leads';
-            }
-            $cid = Campaigns::createDraft('Auto · ' . $now->format('D M j'), 'Auto mode', self::autoUser());
-            Db::run('UPDATE campaigns SET auto = 1, workspace_id = ? WHERE id = ?', [Workspace::DETROIT, $cid]);
-            Campaigns::add($cid, $ids, self::autoUser());
-            $draft = Campaigns::find($cid);
-            Db::setSetting('sms_auto_notified', '');
-            Db::setSetting('sms_auto_target', (string)$n);
-            Db::setSetting('sms_auto_topups', '0');
-            Log::info("sms auto: draft $cid with " . count($ids) . " leads (target {$vol['volume']})");
-        }
-        $cid = (int)$draft['id'];
-        // skip trace what is not traced yet
-        $traced = 0;
-        if (Env::get('DEALMACHINE_API_KEY', '') !== '') {
-            while (microtime(true) < $deadline - 20) {
-                $ids = Campaigns::untraced($cid, 250);
-                if (!$ids) {
-                    break;
-                }
-                $left = SkipTrace::monthlyCap(null) - SkipTrace::creditsUsedThisMonth();
-                if ($left < count($ids) * 2) {
-                    self::alert("Auto mode: DealMachine credits are low ($left left this month); untraced leads were dropped from today's batch.", 'credits_low');
-                    foreach ($ids as $pid) {
-                        Campaigns::remove($cid, $pid);
-                    }
-                    break;
-                }
-                $r = SkipTrace::trace($ids, null, null, 'auto');
-                $traced += (int)$r['submitted'];
-                if ((int)$r['submitted'] === 0) {
-                    // DealMachine took none of them (already looked up, no address...): leave them out
-                    foreach ($ids as $pid) {
-                        Campaigns::remove($cid, $pid);
-                    }
-                }
-            }
-            if (Campaigns::untraced($cid, 1)) {
-                return "batch $cid: traced $traced, more to trace next run";
-            }
-        } else {
-            foreach (Campaigns::untraced($cid) as $pid) {
-                Campaigns::remove($cid, $pid);
-            }
-        }
-        $removed = Campaigns::removeUntextable($cid);
-        $counts = Campaigns::draftCounts($cid, self::autoUser(), 'https://leads.4-return.com');
-        $numbers = (int)$counts['ready_numbers'];
-        // skip trace leaves roughly half the leads with a textable mobile: top the batch up (up to 4 times) toward the target
-        $target = (int)Db::setting('sms_auto_target', '0');
-        $tops = (int)Db::setting('sms_auto_topups', '0');
-        if ($numbers < $target && $tops < 4 && Env::get('DEALMACHINE_API_KEY', '') !== '') {
-            $more = self::pick((int)ceil(($target - $numbers) * 2));
-            if ($more) {
-                Db::setSetting('sms_auto_topups', (string)($tops + 1));
-                $added = Campaigns::add($cid, $more, self::autoUser())['added'];
-                return "batch $cid: $numbers of $target numbers so far, added $added leads to trace (top-up " . ($tops + 1) . ')';
-            }
-        }
-        if ($numbers === 0) {
-            Campaigns::deleteDraft($cid);
-            return "batch $cid: no textable numbers after tracing ($removed removed)";
-        }
-        if (self::setting('sms_auto_approval') === '1') {
-            if (Db::setting('sms_auto_notified') !== (string)$cid) {
-                Db::setSetting('sms_auto_notified', (string)$cid);
-                self::alert("Today's auto batch is ready: $numbers numbers. Approve it on https://leads.4-return.com/sms to start texting.", null);
-            }
-            return "batch $cid ready: $numbers numbers, waiting for approval";
-        }
-        $r = self::startCampaign($cid, self::autoUser(), 'https://leads.4-return.com');
-        Auth::audit('sms_auto_start', "campaign $cid: {$r['queued']} queued", null);
-        return "batch $cid queued: {$r['queued']} numbers" . ($traced ? ", traced $traced" : '');
-    }
-
-    private static function utcToLocal(string $utc): string
+    public static function utcToLocal(string $utc): string
     {
         return (new \DateTimeImmutable($utc, new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone(self::TZ))->format('Y-m-d H:i:s');
     }
@@ -1100,10 +982,9 @@ final class Sms
             $said[] = self::alert("$stuck Telnyx events could not be forwarded to the SMS app in the last hour (Slack cards may be missing). Leads keeps retrying.", 'forward_failed');
         }
         if (self::setting('sms_auto') === '1') {
-            $vol = self::volume()['volume'];
             $pool = self::poolSize();
-            if ($pool < $vol * 5) {
-                $said[] = self::alert("Auto mode: only $pool eligible leads left in the pool (about " . intdiv($pool, max(1, $vol)) . ' days).', 'pool_low');
+            if ($pool < 1500) {
+                $said[] = self::alert("Planner: only $pool eligible leads left to trace in the Home Detroit pool. Add data or lower the minimum score.", 'pool_low');
             }
         }
         $said = array_filter($said);

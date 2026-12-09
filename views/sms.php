@@ -1,5 +1,5 @@
 <?php
-/** @var string $filter @var array $threads @var array $stats @var array $settings @var array $volume @var int $pool @var ?array $draft
+/** @var string $filter @var array $threads @var array $stats @var array $settings @var ?array $plan @var int $pool @var ?array $draft
  *  @var array $alerts @var bool $configured @var bool $inWindow @var ?array $job @var ?array $autoJob */
 $on = $settings['sms_enabled'] === '1';
 $auto = $settings['sms_auto'] === '1';
@@ -19,7 +19,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
     <h2 style="margin-top:0">Today
       <span class="chip <?= $on ? 'okc' : 'dnc' ?>"><?= $on ? 'Sending ON' : 'Sending OFF' ?></span>
       <?php if ($on): ?><span class="chip"><?= $inWindow ? 'In sending window' : 'Outside sending window' ?></span><?php endif; ?>
-      <?php if ($auto): ?><span class="chip okc">Auto mode</span><?php endif; ?></h2>
+      <?php if ($auto): ?><span class="chip okc">Planner</span><?php endif; ?></h2>
     <dl class="kv">
       <dt>Texts sent</dt><dd><b><?= number_format($stats['sent_today']) ?></b> of <?= number_format((int)$settings['sms_daily_cap']) ?> a day
         · <?= number_format($stats['first_today']) ?> first texts · <?= number_format($stats['sent_today'] - $stats['first_today']) ?> follow-ups</dd>
@@ -36,23 +36,38 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
   </div>
 
   <div class="card">
-    <h2 style="margin-top:0">Auto mode</h2>
+    <h2 style="margin-top:0">Today's plan <?php if ($auto): ?><span class="chip okc">Planner ON</span><?php else: ?><span class="chip dnc">Planner OFF</span><?php endif; ?>
+      <?php if ($plan): ?><span class="chip <?= $plan['pace'] === 'fast' ? 'dnc' : '' ?>"><?= $plan['pace'] === 'fast' ? 'Fast pause' : 'Normal pause' ?></span><?php endif; ?></h2>
+    <?php if ($plan): $pd = json_decode((string)$plan['detail'], true) ?: []; $al = $pd['alloc'] ?? []; $yl = $pd['yields'] ?? []; ?>
     <dl class="kv">
-      <dt>New contacts a day</dt><dd><b><?= number_format($volume['volume']) ?></b> to reach <?= (int)$settings['sms_target_leads'] ?> leads a day
-        <span class="mute small">(1 lead per <?= number_format(1 / max(0.0001, $volume['rate']), 1) ?> new contacts: <?= (int)$volume['leads_21d'] ?> Podio leads from <?= number_format($volume['new_21d']) ?> first texts in 21 days, plus the Nov 25 prior<?= $volume['ramp_cap'] !== null ? '; ramp-up limit ' . (int)$volume['ramp_cap'] : '' ?>)</span></dd>
-      <dt>Eligible pool</dt><dd><?= number_format($pool) ?> leads <span class="mute small">(Home Detroit, New, individual owner, score <?= (int)$settings['sms_min_score'] ?>+<?= (int)$settings['sms_min_stack'] > 0 ? ', ' . (int)$settings['sms_min_stack'] . '+ motivators' : '' ?>, never texted, not traced without a mobile)</span></dd>
-      <dt>Last auto run</dt><dd class="small"><?= $autoJob ? e(when($autoJob['last_started_at'])) . ' · ' . e((string)$autoJob['message']) : '<span class="mute">' . ($auto ? 'not run yet' : 'auto mode is off') . '</span>' ?></dd>
+      <dt>Goal</dt><dd><b><?= (int)$plan['goal'] ?></b> Podio leads · <b><?= number_format((float)$plan['expected'], 1) ?></b> expected from today's texts
+        (<?= number_format((float)$plan['expected_sent'], 1) ?> from texts already sent) · <?= number_format($stats['podio_today']) ?> in Podio so far</dd>
+      <?php if ($plan['short_reason']): ?><dt>Short</dt><dd class="status-error"><?= e($plan['short_reason']) ?></dd><?php endif; ?>
+      <dt>Room left today</dt><dd><?= number_format((int)$plan['capacity']) ?> texts at the <?= e($plan['pace']) ?> pause</dd>
+      <dt>Credits</dt><dd><?= number_format((int)$plan['credits_spent']) ?> of <?= number_format((int)$plan['credits_budget']) ?> spent today
+        <span class="mute small">(<?= e((string)($pd['credits_per_lead'] ?? '?')) ?> credits and <?= e((string)($pd['numbers_per_lead'] ?? '?')) ?> textable numbers per traced lead · <?= number_format((int)($pd['traceable'] ?? 0)) ?> leads left to trace)</span></dd>
     </dl>
-    <?php if ($draft): $dc = \Leads\Campaigns::draftCounts((int)$draft['id'], \Leads\Auth::user(), 'https://leads.4-return.com'); ?>
-    <div class="flash ok" style="margin:10px 0">
-      <b>Today's batch: <?= e($draft['name']) ?></b> · <?= number_format($dc['leads']) ?> leads · <?= number_format($dc['ready_numbers']) ?> numbers ready<?= $dc['untraced'] ? ' · ' . number_format($dc['untraced']) . ' still to skip trace' : '' ?>
-      · <a href="/campaign?id=<?= (int)$draft['id'] ?>">review</a>
-      <?php if ($dc['untraced'] === 0 && $dc['ready_numbers'] > 0): ?>
-      <form method="post" action="/sms/approve" style="display:inline;margin-left:8px" onsubmit="return confirm('Text these <?= (int)$dc['ready_numbers'] ?> numbers today?')">
-        <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$draft['id'] ?>"><button>Approve and send</button></form>
-      <?php endif; ?>
-    </div>
+    <table class="small">
+      <tr><th>Texts</th><th>Sent today</th><th>Planned</th><th>Leads per 100 texts</th><th>Measured on</th></tr>
+      <?php
+      $labels = ['new' => 'First texts', 'fu1' => 'Follow-up 1 (day 3)', 'fu2' => 'Follow-up 2 (day 7)', 'fu3' => 'Follow-up 3 (day 14)'];
+      foreach ($labels as $k => $lab):
+          $planned = $k === 'new' ? (int)($al['due_new']['n'] ?? 0) + (int)($al['traced']['n'] ?? 0) + (int)($al['pending']['n'] ?? 0) + (int)($al['trace']['n'] ?? 0) : (int)($al["due_$k"]['n'] ?? 0); ?>
+      <tr><td><?= $lab ?></td><td><?= number_format((int)($pd['sent'][$k] ?? 0)) ?></td><td><?= number_format($planned) ?></td>
+        <td><?= number_format(100 * (float)($yl[$k]['yield'] ?? 0), 2) ?></td>
+        <td class="mute"><?= number_format((int)($yl[$k]['texts'] ?? 0)) ?> texts, <?= number_format((int)($yl[$k]['leads'] ?? 0)) ?> leads</td></tr>
+      <?php endforeach; ?>
+    </table>
+    <p class="mute small">First texts planned: <?= number_format((int)($al['due_new']['n'] ?? 0)) ?> queued · <?= number_format((int)($al['traced']['n'] ?? 0)) ?> from leads already traced
+      · <?= number_format((int)($al['pending']['n'] ?? 0) + (int)($al['trace']['n'] ?? 0)) ?> from new traces. Updated <?= e(when($plan['updated_at'])) ?>.</p>
+    <?php else: ?>
+    <p class="mute"><?= $auto ? 'The planner builds the day at 7 a.m. on sending days.' : 'Turn the planner on in the settings below: it decides every sending day how to reach the lead goal.' ?></p>
     <?php endif; ?>
+    <dl class="kv">
+      <dt>Pool to trace</dt><dd><?= number_format($pool) ?> leads <span class="mute small">(Home Detroit, New, individual owner, score <?= (int)$settings['sms_min_score'] ?>+, never texted)</span></dd>
+      <dt>Last planner run</dt><dd class="small"><?= $autoJob ? e(when($autoJob['last_started_at'])) . ' · ' . e((string)$autoJob['message']) : '<span class="mute">not run yet</span>' ?></dd>
+      <?php if ($draft): ?><dt>Tracing</dt><dd class="small"><a href="/campaign?id=<?= (int)$draft['id'] ?>"><?= e($draft['name']) ?></a> · <?= number_format(count(\Leads\Campaigns::untraced((int)$draft['id']))) ?> leads still to trace (queued automatically when done)</dd><?php endif; ?>
+    </dl>
     <?php if ($alerts): ?>
     <h2>Alerts</h2>
     <ul class="small" style="margin:0;padding-left:18px">
@@ -67,7 +82,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
   <h2 style="margin-top:0">Follow up past campaigns <span class="mute small">texted by the SMS app (CSV exports)</span></h2>
   <p class="mute small">Leads asks the SMS app about each number: anyone who replied, opted out, failed, is DNC, in Podio, or a dead or delivered lead
     is left out. The rest continue the sequence where the SMS app stopped (one text so far → the day 3 message, then day 7 and 14,
-    keeping the spacing). They go out in the sending window, follow-ups first, within the daily cap.
+    keeping the spacing). The planner also does this on its own every morning; texts go out best expected yield first.
     <?php if (!$bridge): ?><br><span class="status-error">SMS_HISTORY_BRIDGE_TOKEN is not in the server .env: Leads can't see who replied, so nothing will be queued.</span><?php endif; ?></p>
   <form method="post" action="/sms/import">
     <?= csrf_field() ?>
@@ -123,25 +138,24 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
         <p class="filters"><label>From<input type="time" name="sms_start" value="<?= e($settings['sms_start']) ?>"></label>
           <label>to<input type="time" name="sms_end" value="<?= e($settings['sms_end']) ?>"></label>
           <span class="mute small">Detroit time, 9 a.m.–9 p.m. at most.</span></p>
-        <p class="filters"><label>Max texts a day<input type="number" name="sms_daily_cap" min="0" max="2000" value="<?= e($settings['sms_daily_cap']) ?>"></label>
-          <label>Max per run<input type="number" name="sms_max_per_run" min="1" max="300" value="<?= e($settings['sms_max_per_run']) ?>"></label></p>
+        <p class="filters"><label>Max texts a day<input type="number" name="sms_daily_cap" min="0" max="2000" value="<?= e($settings['sms_daily_cap']) ?>"></label></p>
         <p class="filters"><label>Pause between texts (seconds): from<input type="number" name="sms_gap_min" min="0" max="120" value="<?= e($settings['sms_gap_min']) ?>" style="width:70px"></label>
           <label>to<input type="number" name="sms_gap_max" min="0" max="300" value="<?= e($settings['sms_gap_max']) ?>" style="width:70px"></label>
           <span class="mute small">Random pause, like the SMS app (5–35 s ≈ 3 texts a minute). Sent by Leads' always-on sender; 0–0 = no pause.</span></p>
-        <p><label><input type="checkbox" name="sms_pace" value="1" <?= $settings['sms_pace'] === '1' ? 'checked' : '' ?>> Spread the day's texts evenly over the window</label></p>
+        <p class="filters"><label>Fast pause when behind: from<input type="number" name="sms_fast_gap_min" min="0" max="120" value="<?= e($settings['sms_fast_gap_min']) ?>" style="width:70px"></label>
+          <label>to<input type="number" name="sms_fast_gap_max" min="0" max="300" value="<?= e($settings['sms_fast_gap_max']) ?>" style="width:70px"></label>
+          <span class="mute small">The planner uses it for the rest of the day only when the normal pause can't reach the goal.</span></p>
         <p class="mute small">T-Mobile allows the whole Vecanet 10DLC brand 2,000 texts a day (every client and number together).</p>
         <p class="filters"><label>Follow-ups after (days)<input type="text" name="sms_followup_days" value="<?= e($settings['sms_followup_days']) ?>" style="width:90px"></label>
           <span class="mute small">Up to 3. Any reply, STOP, failed delivery, DNC, Podio push or dead lead ends them.</span></p>
       </div>
       <div>
-        <p><label><input type="checkbox" name="sms_auto" value="1" <?= $auto ? 'checked' : '' ?>> <b>Auto mode</b></label>
-          <span class="mute small">Every sending day: pick new contacts from the pool, skip trace them, text them.</span></p>
-        <p><label><input type="checkbox" name="sms_auto_approval" value="1" <?= $settings['sms_auto_approval'] === '1' ? 'checked' : '' ?>> Each day's batch waits for “Approve and send”</label></p>
-        <p class="filters"><label>Leads a day (target)<input type="number" name="sms_target_leads" min="1" max="200" value="<?= e($settings['sms_target_leads']) ?>"></label>
-          <label>Build the batch at (hour)<input type="number" name="sms_plan_hour" min="0" max="12" value="<?= e($settings['sms_plan_hour']) ?>"></label></p>
-        <p class="filters"><label>New contacts a day: min<input type="number" name="sms_new_min" min="0" max="2000" value="<?= e($settings['sms_new_min']) ?>"></label>
-          <label>max<input type="number" name="sms_new_max" min="0" max="2000" value="<?= e($settings['sms_new_max']) ?>"></label>
-          <label>Ramp-up (week 1, week 2…)<input type="text" name="sms_ramp" value="<?= e($settings['sms_ramp']) ?>" style="width:90px"></label></p>
+        <p><label><input type="checkbox" name="sms_auto" value="1" <?= $auto ? 'checked' : '' ?>> <b>Planner</b></label>
+          <span class="mute small">Every sending day from 7 a.m., on its own: follows up past campaigns, texts leads already traced, skip traces new ones
+            only to close the gap, and speeds up when behind. No approval.</span></p>
+        <p class="filters"><label>Podio leads a day (goal)<input type="number" name="sms_target_leads" min="1" max="200" value="<?= e($settings['sms_target_leads']) ?>"></label>
+          <label>Credits a day<input type="number" name="sms_credits_day" min="0" max="20000" value="<?= e($settings['sms_credits_day']) ?>"></label>
+          <span class="mute small">Credits 0 = automatic: credits left this month ÷ sending days left.</span></p>
         <p class="filters"><label>Min. score<input type="number" name="sms_min_score" min="0" max="100" value="<?= e($settings['sms_min_score']) ?>"></label>
           <label>Min. motivators<input type="number" name="sms_min_stack" min="0" max="6" value="<?= e($settings['sms_min_stack']) ?>"></label>
           <label>Exploration %<input type="number" name="sms_explore_pct" min="0" max="100" value="<?= e($settings['sms_explore_pct']) ?>"></label></p>
