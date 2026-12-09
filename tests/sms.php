@@ -68,6 +68,9 @@ foreach (['sms_min_stack' => '0', 'sms_explore_pct' => '0', 'sms_enabled' => '1'
 $picked = Sms::pick(10);
 sort($picked);
 check($picked === ['S-1.', 'S-2.', 'S-3.', 'S-5.', 'S-6.', 'S-7.'], 'auto pick: individual owners only (the LLC is left out): ' . implode(',', $picked));
+Db::setSetting('sms_min_score', '96');
+check(Sms::poolSize() === 0 && Sms::pick(5) === [], 'score floor: nothing under the minimum score is picked');
+Db::setSetting('sms_min_score', '50');
 
 // ---------------------------------------------------------------- a campaign texted from Leads
 $cid = Campaigns::createDraft('SMS test', 'tests', $admin);

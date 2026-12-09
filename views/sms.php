@@ -37,7 +37,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
     <dl class="kv">
       <dt>New contacts a day</dt><dd><b><?= number_format($volume['volume']) ?></b> to reach <?= (int)$settings['sms_target_leads'] ?> leads a day
         <span class="mute small">(1 lead per <?= number_format(1 / max(0.0001, $volume['rate']), 1) ?> new contacts: <?= (int)$volume['leads_21d'] ?> Podio leads from <?= number_format($volume['new_21d']) ?> first texts in 21 days, plus the Nov 25 prior<?= $volume['ramp_cap'] !== null ? '; ramp-up limit ' . (int)$volume['ramp_cap'] : '' ?>)</span></dd>
-      <dt>Eligible pool</dt><dd><?= number_format($pool) ?> leads <span class="mute small">(Home Detroit, new, individual owner, <?= (int)$settings['sms_min_stack'] ?>+ motivators, never texted)</span></dd>
+      <dt>Eligible pool</dt><dd><?= number_format($pool) ?> leads <span class="mute small">(Home Detroit, New, individual owner, score <?= (int)$settings['sms_min_score'] ?>+<?= (int)$settings['sms_min_stack'] > 0 ? ', ' . (int)$settings['sms_min_stack'] . '+ motivators' : '' ?>, never texted, not traced without a mobile)</span></dd>
       <dt>Last auto run</dt><dd class="small"><?= $autoJob ? e(when($autoJob['last_started_at'])) . ' · ' . e((string)$autoJob['message']) : '<span class="mute">' . ($auto ? 'not run yet' : 'auto mode is off') . '</span>' ?></dd>
     </dl>
     <?php if ($draft): $dc = \Leads\Campaigns::draftCounts((int)$draft['id'], \Leads\Auth::user(), 'https://leads.4-return.com'); ?>
@@ -111,7 +111,8 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
         <p class="filters"><label>New contacts a day: min<input type="number" name="sms_new_min" min="0" max="2000" value="<?= e($settings['sms_new_min']) ?>"></label>
           <label>max<input type="number" name="sms_new_max" min="0" max="2000" value="<?= e($settings['sms_new_max']) ?>"></label>
           <label>Ramp-up (week 1, week 2…)<input type="text" name="sms_ramp" value="<?= e($settings['sms_ramp']) ?>" style="width:90px"></label></p>
-        <p class="filters"><label>Min. motivators<input type="number" name="sms_min_stack" min="0" max="6" value="<?= e($settings['sms_min_stack']) ?>"></label>
+        <p class="filters"><label>Min. score<input type="number" name="sms_min_score" min="0" max="100" value="<?= e($settings['sms_min_score']) ?>"></label>
+          <label>Min. motivators<input type="number" name="sms_min_stack" min="0" max="6" value="<?= e($settings['sms_min_stack']) ?>"></label>
           <label>Exploration %<input type="number" name="sms_explore_pct" min="0" max="100" value="<?= e($settings['sms_explore_pct']) ?>"></label></p>
       </div>
     </div>

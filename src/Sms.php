@@ -41,7 +41,8 @@ final class Sms
         'sms_new_min' => '50',           // new contacts a day, lower bound
         'sms_new_max' => '255',          // upper bound
         'sms_ramp' => '100,180',         // upper bound in the 1st and 2nd week of auto mode (5 sending days each)
-        'sms_min_stack' => '2',          // motivators a lead needs to be picked
+        'sms_min_score' => '50',         // lead score a lead needs to be picked (scores stack the signals)
+        'sms_min_stack' => '0',          // motivators a lead needs on top (0 = score only)
         'sms_explore_pct' => '20',       // share of the batch picked at random among eligible leads (learning)
         'sms_plan_hour' => '7',          // Detroit hour when the day's batch is built
     ];
@@ -106,6 +107,7 @@ final class Sms
         $int('sms_new_min', 0, 2000);
         $int('sms_new_max', 0, 2000);
         $int('sms_min_stack', 0, 6);
+        $int('sms_min_score', 0, 100);
         $int('sms_explore_pct', 0, 100);
         $int('sms_plan_hour', 0, 12);
         $fu = array_values(array_filter(array_map('intval', preg_split('/[^\d]+/', (string)($in['sms_followup_days'] ?? '')) ?: []), static fn($d) => $d > 0 && $d <= 90));
@@ -569,10 +571,10 @@ final class Sms
         return ['volume' => $v, 'rate' => $rate, 'new_21d' => $new, 'leads_21d' => $leads, 'sending_days' => $days, 'ramp_cap' => $rampCap];
     }
 
-    /** Leads auto mode may pick: Home Detroit pool, open, individual owner, stacked, never in a campaign. */
+    /** Leads auto mode may pick: Home Detroit pool, status New, individual owner, score floor (+ motivators), never in a campaign. */
     private static function eligibleWhere(): array
     {
-        $f = LeadQuery::filters(['ws' => Workspace::DETROIT, 'view' => 'pool', 'status' => 'new', 'min' => 0,
+        $f = LeadQuery::filters(['ws' => Workspace::DETROIT, 'view' => 'pool', 'status' => 'new', 'min' => (int)self::setting('sms_min_score'),
             'all' => ['individual'], 'stack' => (int)self::setting('sms_min_stack'), 'texted' => 'never']);
         [$w, $p] = LeadQuery::where($f);
         // traced leads must have a textable mobile; untraced Detroit leads need the parcel owner first (like auto trace)
@@ -653,6 +655,8 @@ final class Sms
             Campaigns::add($cid, $ids, self::autoUser());
             $draft = Campaigns::find($cid);
             Db::setSetting('sms_auto_notified', '');
+            Db::setSetting('sms_auto_target', (string)$n);
+            Db::setSetting('sms_auto_topups', '0');
             Log::info("sms auto: draft $cid with " . count($ids) . " leads (target {$vol['volume']})");
         }
         $cid = (int)$draft['id'];
@@ -692,6 +696,17 @@ final class Sms
         $removed = Campaigns::removeUntextable($cid);
         $counts = Campaigns::draftCounts($cid, self::autoUser(), 'https://leads.4-return.com');
         $numbers = (int)$counts['ready_numbers'];
+        // skip trace leaves roughly half the leads with a textable mobile: top the batch up (up to 4 times) toward the target
+        $target = (int)Db::setting('sms_auto_target', '0');
+        $tops = (int)Db::setting('sms_auto_topups', '0');
+        if ($numbers < $target && $tops < 4 && Env::get('DEALMACHINE_API_KEY', '') !== '') {
+            $more = self::pick((int)ceil(($target - $numbers) * 2));
+            if ($more) {
+                Db::setSetting('sms_auto_topups', (string)($tops + 1));
+                $added = Campaigns::add($cid, $more, self::autoUser())['added'];
+                return "batch $cid: $numbers of $target numbers so far, added $added leads to trace (top-up " . ($tops + 1) . ')';
+            }
+        }
         if ($numbers === 0) {
             Campaigns::deleteDraft($cid);
             return "batch $cid: no textable numbers after tracing ($removed removed)";

@@ -54,11 +54,12 @@ On each sending day after `sms_plan_hour` (7 a.m.), `sms_auto` builds the day's 
 - **Volume:** new contacts = target leads ÷ measured rate, where rate = (Podio leads + 1) ÷ (first texts + 17) over
   21 days (prior: Nov 25, 2026 campaign, 1 lead per 17 numbers), between min/max, and the ramp-up for the first weeks
   (100, then 180, then max 255 by default; a "week" = 5 sending days). First texts still queued count toward the day.
-- **Pick:** Home Detroit pool, status New, individual owner, at least `sms_min_stack` motivators, never in a campaign,
+- **Pick:** Home Detroit pool, status New, individual owner, score `sms_min_score`+ (50; the score already stacks the
+  signals; `sms_min_stack` adds a motivator minimum, 0 by default: 2+ left only 82 leads on Dec 8, 2026), never in a campaign,
   no mobile already texted/in Podio; Detroit parcels need owner data. Best scores first, `sms_explore_pct` (20%) at
   random among the rest so the rate per motivator can be learned.
 - **Trace:** DealMachine skip trace (up to 250 per call, across cron runs); leads without a textable mobile are
-  dropped; if credits run short, untraced leads are dropped and Slack is told.
+  dropped and the batch is topped up (2 leads per missing number, up to 4 times) toward the day's target; if credits run short, untraced leads are dropped and Slack is told.
 - **Send:** with "waits for approval" ticked (week 1), Slack gets "batch ready" and `/sms` shows **Approve and send**;
   untouched batches are dropped the next day (leads back to the pool). Unticked = queued at once.
 
