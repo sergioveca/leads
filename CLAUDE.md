@@ -7,7 +7,7 @@ Motivated-seller lead engine for 4Return (wholesaling) and its clients (first cl
 - Host: Plesk **customer** account on **Windows/IIS** (no SSH, no Plesk API). PHP limits: 60 s web requests, 128 MB.
 - Deploy: push to `main` → GitHub webhook → Plesk Git auto-deploys to `leads.4-return.com` (document root `public`). Migrations in `migrations/` apply automatically.
 - Server secrets live only in the server `.env` (never in Git). See `.env.example`.
-- Scheduled task: Plesk "Run a PHP script" `leads.4-return.com\bin\cron.php 240`, every 10 min. SMS sending (v1.15.1) needs no extra task: an always-on sender (chain of `/sms/worker` requests, ~45 s each, token derived from server secrets) sends with the SMS app's 5-35 s pauses; the 10-minute cron restarts it (`sms_worker` job). `bin/sms.php` is an optional every-minute fallback.
+- Scheduled jobs (v1.18.9): **GitHub Actions "Jobs tick"** (`.github/workflows/jobs-tick.yml`, every 5 min) POSTs `/cron/tick`, one ~50 s round of jobs, at most once per 4 min (no secret; jobs lock stops overlaps). No Plesk task or PC needed. The old Plesk "Run a PHP script" `leads.4-return.com\bin\cron.php 240` task (stopped Dec 9, 2026) is optional and harmless alongside. SMS sending (v1.15.1) needs no extra task: an always-on sender (chain of `/sms/worker` requests, ~45 s each, token derived from server secrets) sends with the SMS app's 5-35 s pauses; the 10-minute cron restarts it (`sms_worker` job). `bin/sms.php` is an optional every-minute fallback.
 - Health: `GET /health?token=<HEALTH_TOKEN>` (token is in the server .env; ask the user).
 
 ## Data
