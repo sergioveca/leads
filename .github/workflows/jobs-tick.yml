@@ -1,0 +1,29 @@
+# Runs Leads' scheduled jobs from outside the server, so nothing depends on the Plesk Scheduled Task or a PC
+# staying on. Every 5 minutes (GitHub may start a scheduled run a few minutes late) it calls /cron/tick, which does
+# one ~50 s round of jobs (planner, SMS sender watchdog, imports, data passes) and refuses to run more than once
+# every 4 minutes. The Plesk task, if it runs, is harmless alongside it (the jobs lock stops overlaps).
+name: Jobs tick
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: jobs-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Run one round of jobs
+        run: |
+          # the host's firewall rejects unknown and browser-like user agents: use curl's
+          code=$(curl -s -o out.json -w '%{http_code}' -m 90 -X POST -A 'curl/8.5.0' https://leads.4-return.com/cron/tick || echo 000)
+          echo "HTTP $code: $(head -c 400 out.json 2>/dev/null)"
+          # 429 = another tick ran in the last 4 minutes: fine
+          if [ "$code" != "200" ] && [ "$code" != "429" ]; then
+            echo "::warning::Leads jobs tick got HTTP $code"
+          fi

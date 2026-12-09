@@ -126,6 +126,36 @@ if ($path === '/telnyx/webhook') {
     exit;
 }
 
+// Outside scheduler (GitHub Actions "Jobs tick", every 5 min): one ~50 s round of the scheduled jobs, so nothing
+// depends on the Plesk Scheduled Task or a PC. No secret: it only runs what the schedule runs anyway, at most once
+// every 4 minutes, and the jobs lock stops overlaps.
+if ($path === '/cron/tick') {
+    header('Content-Type: application/json');
+    if ($method !== 'POST') {
+        http_response_code(405);
+        exit;
+    }
+    $last = (int)Db::setting('cron_tick_at', '0');
+    if (time() - $last < 240) {
+        http_response_code(429);
+        echo json_encode(['skipped' => 'ran ' . (time() - $last) . ' s ago']);
+        exit;
+    }
+    Db::setSetting('cron_tick_at', (string)time());
+    ignore_user_abort(true);
+    @set_time_limit(70);
+    $budget = max(20, min(50, ((int)ini_get('max_execution_time') ?: 60) - 10));
+    try {
+        $log = (new Jobs($budget))->run();
+        echo json_encode(['ok' => true, 'version' => LEADS_VERSION, 'steps' => count($log), 'pending' => Jobs::pending()]);
+    } catch (\Throwable $e) {
+        \Leads\Log::error('cron tick: ' . $e->getMessage());
+        http_response_code(500);
+        echo json_encode(['ok' => false]);
+    }
+    exit;
+}
+
 // Always-on SMS sender: a chain of requests, each sending ~45 s then starting the next (Sms::workerTick).
 if ($path === '/sms/worker') {
     if ($method !== 'POST' || !hash_equals(\Leads\Sms::workerToken(), (string)($_SERVER['HTTP_X_LEADS_WORKER'] ?? ''))) {
