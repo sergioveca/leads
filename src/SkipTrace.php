@@ -20,11 +20,16 @@ final class SkipTrace
                 return [$own, $clientId];
             }
         }
+        $fourReturn = (int)Db::val("SELECT id FROM clients WHERE name = '4Return'");
+        // 4Return's key from Admin (Clients & DealMachine keys) first: rotating it there needs no .env edit
+        $own = $fourReturn ? Crypto::decrypt(((string)Db::val('SELECT dm_api_key_enc FROM clients WHERE id = ?', [$fourReturn])) ?: null) : null;
+        if ($own) {
+            return [$own, $fourReturn];
+        }
         $default = (string)Env::get('DEALMACHINE_API_KEY', '');
         if ($default === '') {
-            throw new \RuntimeException('No DealMachine API key configured (DEALMACHINE_API_KEY in .env).');
+            throw new \RuntimeException('No DealMachine API key configured (Admin, 4Return key, or DEALMACHINE_API_KEY in .env).');
         }
-        $fourReturn = (int)Db::val("SELECT id FROM clients WHERE name = '4Return'");
         return [$default, $fourReturn ?: null];
     }
 
