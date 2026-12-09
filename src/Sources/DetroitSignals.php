@@ -72,7 +72,56 @@ final class DetroitSignals
                 'keep' => static fn(array $a): bool => in_array($a['term_of_sale'] ?? '', ['07-DEATH CERTIFICATE', '08-ESTATE'], true)
                     || preg_match('/' . \Leads\Motivators::ESTATE_RE . '/', strtoupper(trim((string)($a['grantor'] ?? '')))) === 1,
             ],
+            // Failed pre-sale inspection (BSEED): the owner already tried to sell and the house needs repairs first.
+            'detroit_presale_fail' => [
+                'service' => 'bseed_presale_inspections', 'type' => 'presale_fail', 'source' => 'Detroit pre-sale inspections (failed)', 'ref' => 'fail', 'creates' => true,
+                'where' => "inspection_result = 'FAIL' AND inspection_date >= DATE '$y2' AND parcel_id IS NOT NULL",
+                'stats' => ['n' => ['count', 'ObjectId'], 'last' => ['max', 'inspection_date']],
+            ],
+            // Improve Detroit (311) reports of an open or vacant house: "reboard house", "running water in a vacant property".
+            // 311 rows carry an address id, not a parcel id: mapped through the city's base-units address table.
+            'detroit_311_vacant' => [
+                'service' => 'improve_detroit', 'type' => 'vacant_report', 'source' => 'Improve Detroit 311 (open / vacant house)', 'ref' => '311', 'creates' => true,
+                'where' => "request_type IN ('Reboard House Request', 'Investigate Running Water Vacant Property') AND created_at >= DATE '$y3' AND address_id > 0",
+                'group' => 'address_id', 'stats' => ['n' => ['count', 'ObjectId'], 'last' => ['max', 'created_at']],
+            ],
+            // 311 tall grass / weeds complaints: neglect. A modifier only (adds to existing leads, creates none: ~10k parcels, many lots).
+            'detroit_311_grass' => [
+                'service' => 'improve_detroit', 'type' => 'neglect', 'source' => 'Improve Detroit 311 (tall grass)', 'ref' => '311', 'creates' => false,
+                'where' => "request_type = 'Tall Grass and Weeds' AND created_at >= DATE '$y2' AND address_id > 0",
+                'group' => 'address_id', 'stats' => ['n' => ['count', 'ObjectId'], 'last' => ['max', 'created_at']],
+            ],
+            // Taxable parcels whose owner of record is an estate / heirs (the "Owner is an estate" motivator), even with no other signal.
+            'detroit_estate_owner' => [
+                'service' => 'parcel_file_current', 'type' => 'estate_record', 'source' => 'Detroit parcel file (estate owner)', 'creates' => true,
+                'where' => "tax_status = 'TAXABLE' AND (taxpayer_1 LIKE '%ESTATE%' OR taxpayer_1 LIKE '%HEIRS%' OR taxpayer_1 LIKE '%DECEASED%' OR taxpayer_1 LIKE '%DECD%'"
+                    . " OR taxpayer_2 LIKE '%ESTATE%' OR taxpayer_2 LIKE '%HEIRS%' OR taxpayer_2 LIKE '%DECEASED%' OR taxpayer_2 LIKE '%DECD%')",
+                'rows' => 'parcel_id,taxpayer_1,taxpayer_2',
+                'keep' => static fn(array $a): bool => preg_match('/' . \Leads\Motivators::ESTATE_RE . '/', strtoupper(trim((string)($a['taxpayer_1'] ?? '')))) === 1
+                    || preg_match('/' . \Leads\Motivators::ESTATE_RE . '/', strtoupper(trim((string)($a['taxpayer_2'] ?? '')))) === 1,
+                'row' => static fn(array $a): array => ['owner', null, null, null, trim(trim((string)($a['taxpayer_1'] ?? '')) . ' ' . trim((string)($a['taxpayer_2'] ?? '')))],
+            ],
         ];
+    }
+
+    /** Base-units address table: address id -> parcel id. */
+    private const ADDRESSES = ArcGis::BASE . '/Base_Units_Addresses/FeatureServer/6/query';
+
+    /** @param array<int> $addrIds @return array<int,string> address id => parcel id */
+    private static function parcelsForAddresses(array $addrIds): array
+    {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique($addrIds)), 500) as $chunk) {
+            $data = ArcGis::query(self::ADDRESSES, ['where' => 'addr_id IN (' . implode(',', array_map('intval', $chunk)) . ')',
+                'outFields' => 'addr_id,parcel_id', 'resultRecordCount' => 2000]);
+            foreach ($data['features'] ?? [] as $f) {
+                $pid = trim((string)($f['attributes']['parcel_id'] ?? ''));
+                if ($pid !== '') {
+                    $out[(int)$f['attributes']['addr_id']] = $pid;
+                }
+            }
+        }
+        return $out;
     }
 
     /** Imports one page of a source. Returns [rowsImported, finishedFullPass]. */
@@ -86,18 +135,46 @@ final class DetroitSignals
             foreach ($c['stats'] as $out => [$fn, $field]) {
                 $stats[] = ['statisticType' => $fn, 'onStatisticField' => $field, 'outStatisticFieldName' => $out];
             }
-            $params += ['outStatistics' => json_encode($stats), 'groupByFieldsForStatistics' => 'parcel_id', 'orderByFields' => 'parcel_id'];
+            $group = $c['group'] ?? 'parcel_id';
+            $params += ['outStatistics' => json_encode($stats), 'groupByFieldsForStatistics' => $group, 'orderByFields' => $group];
         } else {
-            $params += ['outFields' => $c['rows'], 'orderByFields' => 'ObjectId'];
+            $params += ['outFields' => $c['rows'], 'orderByFields' => $c['order'] ?? 'ObjectId'];
         }
         $data = ArcGis::query($url, $params);
         $features = $data['features'] ?? [];
+        $fetched = count($features);
         $now = gmdate('Y-m-d H:i:s');
         $signals = [];
+        if (($c['group'] ?? '') === 'address_id') {
+            // several addresses can share a parcel: add their counts up, keep the latest date
+            $map = self::parcelsForAddresses(array_map(static fn($f) => (int)($f['attributes']['address_id'] ?? 0), $features));
+            $byParcel = [];
+            foreach ($features as $f) {
+                $a = $f['attributes'] ?? [];
+                $pid = $map[(int)($a['address_id'] ?? 0)] ?? '';
+                if ($pid === '') {
+                    continue;
+                }
+                $prev = $byParcel[$pid] ?? ['parcel_id' => $pid, 'n' => 0, 'last' => null];
+                $prev['n'] += (int)($a['n'] ?? 1);
+                $prev['last'] = max($prev['last'] ?? 0, $a['last'] ?? 0) ?: null;
+                $byParcel[$pid] = $prev;
+            }
+            $features = array_map(static fn($a) => ['attributes' => $a], array_values($byParcel));
+        }
         foreach ($features as $f) {
             $a = $f['attributes'] ?? [];
             $pid = trim((string)($a['parcel_id'] ?? ''));
             if ($pid === '' || (isset($c['keep']) && !$c['keep']($a))) {
+                continue;
+            }
+            if (isset($c['row'])) {
+                [$ref, $amount, $count, $date, $details] = $c['row']($a);
+                $signals[] = [
+                    'parcel_id' => $pid, 'type' => $c['type'], 'source' => $c['source'], 'source_ref' => $ref,
+                    'amount' => $amount, 'item_count' => $count, 'event_date' => $date, 'details' => $details !== null ? mb_substr($details, 0, 2000) : null,
+                    'active' => 1, 'first_seen_at' => $now, 'last_seen_at' => $now,
+                ];
                 continue;
             }
             $signals[] = isset($c['stats']) ? [
@@ -125,7 +202,7 @@ final class DetroitSignals
                 Db::run("UPDATE properties SET needs_score = 1 WHERE parcel_id IN ($in)", $ids);
             }
         }
-        $more = !empty($data['exceededTransferLimit']) || count($features) === self::PAGE_SIZE;
+        $more = !empty($data['exceededTransferLimit']) || $fetched === self::PAGE_SIZE;
         return [count($signals), !$more];
     }
 

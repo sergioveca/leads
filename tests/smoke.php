@@ -118,6 +118,7 @@ $fixtures = [
     'T-SHERIFF-OLD.' => [['sheriff_sale', 'sale:2', $ago('-400 days')]],
     'T-INHERIT.' => [['inherited', 'sale:3', $ago('-1 year')], ['vacant', 'registered', $ago('-2 months')], ['demolition', 'pipeline', null]],
     'T-ESTATE.' => [['blight', 'open', $ago('-3 months')]],
+    'T-311.' => [['vacant_report', '311', $ago('-3 months')], ['neglect', '311', $ago('-1 month')], ['presale_fail', 'fail', $ago('-5 months')]],
     'T-PENDING.' => [['tax_forfeiture', '2025', '2025-03-31'], ['tax_forfeiture', (string)((int)date('Y') + 1), ((int)date('Y') + 1) . '-03-31']],
 ];
 $owners = [
@@ -170,7 +171,7 @@ check(!$mismatch, 'SQL and PHP agree on every motivator' . ($mismatch ? ': ' . i
 $expect = [
     'T-FIRE.' => ['fire', 'entity'], 'T-RENT-BAD.' => ['rental_noncompliant', 'landlord', 'absentee', 'long_owned', 'blight'],
     'T-SHERIFF-NEW.' => ['sheriff_sale'], 'T-INHERIT.' => ['inherited', 'vacant', 'demolition', 'estate_owner', 'out_of_state'],
-    'T-ESTATE.' => ['estate_owner', 'long_owned'], 'T-PENDING.' => ['tax', 'tax_pending', 'tax_multi'],
+    'T-ESTATE.' => ['estate_owner', 'long_owned'], 'T-311.' => ['vacant_report', 'neglect', 'presale_fail'], 'T-PENDING.' => ['tax', 'tax_pending', 'tax_multi'],
 ];
 foreach ($expect as $pid => $want) {
     $missing = array_diff($want, $php[$pid]);
@@ -181,6 +182,8 @@ check(!in_array('rental_noncompliant', $php['T-RENT-OK.'], true) && in_array('la
 check(!in_array('estate_owner', $php['T-RENT-BAD.'], true), '"REAL ESTATE SOLUTIONS INC" is not an estate');
 check(str_contains((string)$props['T-SHERIFF-NEW.']['score_reasons'], 'sheriff sale') && (int)$props['T-SHERIFF-NEW.']['score'] >= 40, 'sheriff sale in redemption scores +40');
 check(str_contains((string)$props['T-INHERIT.']['score_reasons'], 'distress signals stacked'), 'stacked bonus for 3+ situations');
+check((int)$props['T-311.']['score'] >= 30 && str_contains((string)$props['T-311.']['score_reasons'], 'pre-sale inspection')
+    && !str_contains((string)$props['T-311.']['score_reasons'], 'stacked'), '311 + pre-sale signals score; tall grass does not count toward the stack');
 
 $cnt = static function (array $in) use ($ids): array {
     $f = LeadQuery::filters($in + ['min' => 0, 'status' => 'any', 'view' => 'all']);

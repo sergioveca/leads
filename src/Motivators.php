@@ -69,6 +69,12 @@ final class Motivators
                 'sql' => $sig('vacant')],
             'demolition' => ['label' => 'Demolition list', 'group' => 'distress', 'hint' => 'In the city demolition pipeline or under contract',
                 'sql' => $sig('demolition')],
+            'vacant_report' => ['label' => 'Reported open / vacant (311)', 'group' => 'distress', 'hint' => 'Improve Detroit reports in the last 3 years: reboard request or running water in a vacant house',
+                'sql' => $sig('vacant_report')],
+            'neglect' => ['label' => 'Tall grass complaints (311)', 'group' => 'distress', 'hint' => 'Improve Detroit tall grass / weeds reports in the last 2 years',
+                'sql' => $sig('neglect')],
+            'presale_fail' => ['label' => 'Tried to sell (failed pre-sale inspection)', 'group' => 'life', 'hint' => 'City pre-sale inspection failed in the last 2 years: the owner tried to sell and the house needs repairs',
+                'sql' => $sig('presale_fail')],
             'rental_noncompliant' => ['label' => 'Rental without compliance cert', 'group' => 'distress', 'hint' => 'Registered rental with no active certificate of compliance (city enforcement, escrow)',
                 'sql' => $sig('rental') . ' AND NOT ' . $sig('rental_cert')],
             'inherited' => ['label' => 'Inherited (estate transfer)', 'group' => 'life', 'hint' => 'Deeded out of an estate / by death certificate in the last 3 years',
@@ -96,7 +102,7 @@ final class Motivators
 
     /** Michigan-only motivators (Detroit / Wayne / Macomb sources); the rest without 'state' work everywhere. */
     private const MI_ONLY = ['tax_pending', 'tax', 'tax_multi', 'tax_big', 'sheriff_sale', 'blight', 'fire', 'vacant', 'demolition',
-        'rental_noncompliant', 'inherited', 'landlord'];
+        'vacant_report', 'neglect', 'presale_fail', 'rental_noncompliant', 'inherited', 'landlord'];
 
     /** Motivators that have data in a state's workspace (the Leads page picker and counts). */
     public static function forState(string $state): array
@@ -120,6 +126,10 @@ final class Motivators
             'rental_cert' => 'Certificate of compliance',
             'sheriff_sale' => "Mortgage foreclosure (sheriff's deed)",
             'inherited' => 'Estate transfer',
+            'vacant_report' => 'Reported open / vacant (311)',
+            'neglect' => 'Tall grass complaints (311)',
+            'presale_fail' => 'Failed pre-sale inspection',
+            'estate_record' => 'Owner of record is an estate',
             'tax_delinquent' => 'Delinquent property taxes',
             'tax_suit' => 'Tax lawsuit filed',
             'tax_judgment' => 'Tax judgment',
@@ -139,6 +149,8 @@ final class Motivators
             'rental' => 'Registered ' . ($s['event_date'] ?? ''),
             'rental_cert' => 'Active, expires ' . ($s['event_date'] ?? '?'),
             'sheriff_sale' => 'Sold at sheriff sale for ' . money($s['amount']) . ' (' . ($s['details'] ?? '') . '). Redemption about 6 months from sale.',
+            'vacant_report', 'neglect' => $n . ' report(s), latest ' . ($s['event_date'] ?? '?'),
+            'presale_fail' => $n . ' failed inspection(s), latest ' . ($s['event_date'] ?? '?'),
             'inherited' => ($s['details'] ?? '') . ($s['amount'] !== null ? ' for ' . money($s['amount']) : ''),
             'tax_delinquent' => 'Owes ' . money($s['amount']) . ' in back taxes (before penalties) · ' . $n . ' tax year(s) unpaid'
                 . (!empty($s['details']) ? ' · ' . $s['details'] : ''),
@@ -154,12 +166,12 @@ final class Motivators
 
     /**
      * Keys counted by "stacked": distinct distress / life-event situations.
-     * Tax counts once ("tax"), not again as pending or multi-year.
+     * Tax counts once ("tax"), not again as pending or multi-year; tall grass is too weak to count.
      */
     public static function stackable(): array
     {
         $keys = array_keys(array_filter(self::all(), static fn($m) => in_array($m['group'], ['distress', 'life'], true)));
-        return array_values(array_diff($keys, ['tax_pending', 'tax_multi', 'tax_big', 'tx_tax_years3', 'tx_tax_big']));
+        return array_values(array_diff($keys, ['tax_pending', 'tax_multi', 'tax_big', 'tx_tax_years3', 'tx_tax_big', 'neglect']));
     }
 
     /** @return array{0:string,1:array} SQL condition + params for one motivator */
@@ -237,7 +249,7 @@ final class Motivators
                 break;
             }
         }
-        foreach (['blight', 'fire', 'vacant', 'demolition', 'inherited'] as $t) {
+        foreach (['blight', 'fire', 'vacant', 'demolition', 'vacant_report', 'neglect', 'presale_fail', 'inherited'] as $t) {
             if ($has($t)) {
                 $out[] = $t;
             }

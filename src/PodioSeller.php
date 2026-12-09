@@ -24,7 +24,7 @@ final class PodioSeller
         'sheriff_sale' => 'Sheriff Sales', 'estate_owner' => 'Probate', 'inherited' => 'Inheritance',
         'tax_pending' => 'Tax Default', 'tax_multi' => 'Tax Default', 'tax_big' => 'Tax Default', 'tax' => 'Tax Default',
         'blight' => 'Code Violations', 'rental_noncompliant' => 'Code Violations', 'demolition' => 'Code Violations',
-        'vacant' => 'Vacant', 'absentee' => 'Absentee Owners', 'out_of_state' => 'Absentee Owners',
+        'presale_fail' => 'Code Violations', 'vacant' => 'Vacant', 'vacant_report' => 'Vacant', 'absentee' => 'Absentee Owners', 'out_of_state' => 'Absentee Owners',
         'high_equity' => 'High Equity', 'free_clear' => 'High Equity',
     ];
 

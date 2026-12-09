@@ -142,6 +142,18 @@ final class Scoring
             $s += 15;
             $r[] = 'Registered vacant (+15)';
         }
+        if (in_array('vacant_report', $m, true)) {
+            $s += 10;
+            $r[] = 'Reported open / vacant to 311, latest ' . $latest('vacant_report') . ' (+10)';
+        }
+        if (in_array('neglect', $m, true)) {
+            $s += 5;
+            $r[] = 'Tall grass complaints (311) (+5)';
+        }
+        if (in_array('presale_fail', $m, true)) {
+            $s += 15;
+            $r[] = 'Tried to sell: failed pre-sale inspection ' . $latest('presale_fail') . ' (+15)';
+        }
         if (in_array('rental_noncompliant', $m, true)) {
             $s += 10;
             $r[] = 'Rental without certificate of compliance (+10)';
