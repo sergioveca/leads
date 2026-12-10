@@ -74,3 +74,23 @@ research Denton, McLennan, Cameron, Hidalgo (tax office roll exports, clerk fore
 Best combinations reported by Texas/Florida wholesalers: high equity + vacant + tax delinquent (or code
 violations); pre-foreclosure; probate/estate + back taxes; absentee + back taxes; seniors + back taxes. City code
 violation data is open in Houston (data.houstontx.gov, Department of Neighborhoods) and Dallas (Socrata portal).
+
+## Per-workspace environment (v1.21.0, phase 1)
+
+Each workspace is its own environment. The header shows the selected client's:
+- auto mode;
+- unread SMS replies;
+- data sources (in the footer).
+
+Settings:
+- **Home Detroit** keeps its plain setting keys (`sms_enabled`, `sms_auto`…).
+- **Other workspaces** get `ws<id>.<key>` (`Workspace::setting/setSetting`).
+- `Workspace::texts()` is true for Home Detroit, and for any workspace with `sms_ready` = 1.
+
+A workspace without texting:
+- shows "Texting not set up" in the header;
+- explains this on `/sms`;
+- refuses `/sms/auto`.
+
+Phase 2 (next): per-client SMS (number, window and time zone, templates, goal, Slack channel). The planner and sender run per workspace, sharing the brand's 2,000 texts/day.
+

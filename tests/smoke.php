@@ -579,6 +579,13 @@ Db::run("DELETE FROM signals WHERE parcel_id LIKE 'TX-TAR-T%' OR parcel_id LIKE 
 Db::run("DELETE FROM properties WHERE parcel_id LIKE 'TX-TAR-T%' OR parcel_id LIKE 'TX-DAL-D%'");
 Db::run("DELETE FROM settings WHERE `key` IN ('tarrant_file', 'tarrant_import_started', 'tarrant_roll_date', 'dallas_file', 'dallas_import_started', 'dallas_roll_date')");
 
+// per-workspace environment: Home Detroit keeps its plain setting keys, other workspaces get their own
+\Leads\Workspace::setSetting(2, 'sms_enabled', '1');
+check(\Leads\Workspace::key(1, 'sms_auto') === 'sms_auto' && \Leads\Workspace::key(2, 'sms_auto') === 'ws2.sms_auto'
+    && \Leads\Db::setting('ws2.sms_enabled') === '1' && \Leads\Workspace::texts(1) && !\Leads\Workspace::texts(2) && !\Leads\Workspace::autoOn(2),
+    'workspaces: own settings; Kortwin has no texting (no auto mode) until set up');
+\Leads\Db::setSetting('ws2.sms_enabled', '0');
+
 echo PHP_EOL . ($fails ? "$fails check(s) FAILED" : 'All checks passed') . PHP_EOL;
 file_put_contents(LEADS_ROOT . '/storage/cache/smoke_parcel.txt', $a);
 exit($fails ? 1 : 0);

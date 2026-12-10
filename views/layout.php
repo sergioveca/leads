@@ -17,17 +17,19 @@
     <a href="/leads" class="<?= str_starts_with((string)$here, '/lead') ? 'on' : '' ?>">Leads</a>
     <a href="/lists" class="<?= str_starts_with((string)$here, '/lists') ? 'on' : '' ?>">Lists</a>
     <a href="/campaigns" class="<?= str_starts_with((string)$here, '/campaign') ? 'on' : '' ?>">Campaigns</a>
-    <?php if ($u['role'] === 'admin'): $smsUnread = (static function () { try { return (int)\Leads\Db::val('SELECT COUNT(*) FROM sms_threads WHERE unread = 1'); } catch (\Throwable) { return 0; } })(); ?><a href="/sms" class="<?= str_starts_with((string)$here, '/sms') ? 'on' : '' ?>">SMS<?= $smsUnread ? ' <span class="chip okc">' . $smsUnread . '</span>' : '' ?></a><?php endif; ?>
+    <?php if ($u['role'] === 'admin'): $smsUnread = (static function () { try { return \Leads\Workspace::unread(); } catch (\Throwable) { return 0; } })(); ?><a href="/sms" class="<?= str_starts_with((string)$here, '/sms') ? 'on' : '' ?>">SMS<?= $smsUnread ? ' <span class="chip okc">' . $smsUnread . '</span>' : '' ?></a><?php endif; ?>
     <?php if ($u['role'] === 'admin'): ?><a href="/tracerfy" class="<?= str_starts_with((string)$here, '/tracerfy') ? 'on' : '' ?>">Skiptrace</a><?php endif; ?>
     <?php if ($u['role'] === 'admin'): ?><a href="/reports" class="<?= str_starts_with((string)$here, '/reports') ? 'on' : '' ?>">Reports</a><?php endif; ?>
     <?php if ($u['role'] === 'admin'): ?><a href="/admin" class="<?= str_starts_with((string)$here, '/admin') ? 'on' : '' ?>">Admin</a><?php endif; ?>
   </nav>
-  <?php if ($u['role'] === 'admin'): $autoOn = (static function () { try { return \Leads\Sms::setting('sms_enabled') === '1' && \Leads\Sms::setting('sms_auto') === '1'; } catch (\Throwable) { return false; } })(); ?>
+  <?php if ($u['role'] === 'admin' && !\Leads\Workspace::texts()): ?>
+  <span class="small mute" style="margin-left:auto;margin-right:12px" title="This client has no texting in Leads yet (its own number, window and planner come next)">● Texting not set up</span>
+  <?php elseif ($u['role'] === 'admin'): $autoOn = (static function () { try { return \Leads\Workspace::autoOn(); } catch (\Throwable) { return false; } })(); $wsName = \Leads\Workspace::get(\Leads\Workspace::current())['name']; ?>
   <form method="post" action="/sms/auto" class="autosw" style="margin-left:auto;margin-right:12px;display:flex;align-items:center;gap:6px"
-        onsubmit="return confirm(<?= e(json_encode($autoOn ? 'Pause auto mode? Texting and the planner stop within a minute; queued texts wait.' : 'Start auto mode? Texting (in the sending window) and the planner resume.')) ?>)"><?= csrf_field() ?>
+        onsubmit="return confirm(<?= e(json_encode($autoOn ? "Pause auto mode for $wsName? Texting and the planner stop within a minute; queued texts wait." : "Start auto mode for $wsName? Texting (in the sending window) and the planner resume.")) ?>)"><?= csrf_field() ?>
     <input type="hidden" name="back" value="<?= e((string)($_SERVER['REQUEST_URI'] ?? '/')) ?>">
     <input type="hidden" name="do" value="<?= $autoOn ? 'pause' : 'play' ?>">
-    <span class="small" title="Auto mode = automatic texting + the SMS planner (Home Detroit)"><?= $autoOn ? '<span style="color:#1a7f37">● Auto on</span>' : '<span style="color:#b42318">● Auto paused</span>' ?></span>
+    <span class="small" title="<?= e('Auto mode = automatic texting + the SMS planner, for ' . $wsName) ?>"><?= $autoOn ? '<span style="color:#1a7f37">● Auto on</span>' : '<span style="color:#b42318">● Auto paused</span>' ?></span>
     <button title="<?= $autoOn ? 'Pause automatic texting and the planner' : 'Start automatic texting and the planner' ?>"
             style="min-width:44px;font-size:16px;line-height:1;padding:6px 10px;<?= $autoOn ? '' : 'background:#1a7f37;color:#fff;border-color:#1a7f37' ?>"><?= $autoOn ? '⏸' : '▶' ?></button>
   </form>
@@ -46,6 +48,6 @@
 <?php if ($flash): ?><div class="flash <?= e($flash['kind']) ?>"><?= e($flash['msg']) ?></div><?php endif; ?>
 <?= $__content ?>
 </main>
-<footer class="foot">Leads v<?= e(LEADS_VERSION) ?> · Public records: <?= \Leads\Workspace::state() === 'TX' ? 'Texas county tax offices' : 'Wayne County Treasurer, City of Detroit' ?> · Contact data: DealMachine · Calls only 9 a.m.–9 p.m. ET, never to DNC or opted-out numbers.</footer>
+<footer class="foot">Leads v<?= e(LEADS_VERSION) ?> · Public records: <?= e(\Leads\Workspace::sources()) ?> · Contact data: DealMachine · Calls only 9 a.m.–9 p.m. ET, never to DNC or opted-out numbers.</footer>
 </body>
 </html>

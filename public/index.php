@@ -682,6 +682,10 @@ switch (true) {
     // ---------------------------------------------------------------- SMS (Home Detroit, Telnyx)
     case $path === '/sms':
         Auth::require(true);
+        if (!Workspace::texts()) {
+            View::render('message', ['message' => Workspace::get(Workspace::current())['name'] . ' has no texting in Leads yet: its own number, sending window, templates and planner come next. Switch to Home Detroit in the header to see its SMS.'], 'SMS');
+            break;
+        }
         $filter = in_array($_GET['f'] ?? '', ['replies', 'unread', 'active', 'stopped', 'all'], true) ? (string)$_GET['f'] : 'replies';
         $q = mb_substr(trim((string)($_GET['q'] ?? '')), 0, 80);
         $page = max(1, (int)($_GET['p'] ?? 1));
@@ -793,19 +797,26 @@ switch (true) {
         // top-bar play / pause: automatic texting (master switch) and the planner together
         Auth::require(true);
         $play = ($_POST['do'] ?? '') === 'play';
-        \Leads\Db::setSetting('sms_enabled', $play ? '1' : '0');
-        \Leads\Db::setSetting('sms_auto', $play ? '1' : '0');
-        Auth::audit('sms_auto_' . ($play ? 'play' : 'pause'), 'top bar');
+        $wsId = Workspace::current();
+        $back = (string)($_POST['back'] ?? '/');
+        $back = str_starts_with($back, '/') && !str_starts_with($back, '//') ? $back : '/';
+        if (!Workspace::texts($wsId)) {
+            View::flash(Workspace::get($wsId)['name'] . ' has no texting in Leads yet.', 'error');
+            View::redirect($back);
+        }
+        Workspace::setSetting($wsId, 'sms_enabled', $play ? '1' : '0');
+        Workspace::setSetting($wsId, 'sms_auto', $play ? '1' : '0');
+        Auth::audit('sms_auto_' . ($play ? 'play' : 'pause'), 'top bar · ' . Workspace::get($wsId)['name']);
         if ($play) {
             try {
                 \Leads\Sms::workerWatchdog(); // start sending right away when inside the window
             } catch (\Throwable) {
             }
         }
-        View::flash($play ? 'Auto mode ON: texting (' . \Leads\Sms::windowLabel() . ') and the planner are running.'
-            : 'Auto mode PAUSED: no automatic texts and no planner traces until you press play. Queued texts wait; replies still come in.');
-        $back = (string)($_POST['back'] ?? '/');
-        View::redirect(str_starts_with($back, '/') && !str_starts_with($back, '//') ? $back : '/');
+        $wsName = Workspace::get($wsId)['name'];
+        View::flash($play ? "Auto mode ON for $wsName: texting (" . \Leads\Sms::windowLabel() . ') and the planner are running.'
+            : "Auto mode PAUSED for $wsName: no automatic texts and no planner traces until you press play. Queued texts wait; replies still come in.");
+        View::redirect($back);
 
     case $path === '/sms/test' && $method === 'POST':
         Auth::require(true);

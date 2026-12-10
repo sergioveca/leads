@@ -80,4 +80,53 @@ final class Workspace
     {
         return self::get($id ?? self::current())['state'];
     }
+
+    // ------------------------------------------------------------------ per-workspace environment
+
+    /** Settings key of a workspace: Home Detroit keeps the plain keys it always had; others get "ws<id>.<key>". */
+    public static function key(int $id, string $key): string
+    {
+        return $id === self::DETROIT ? $key : "ws$id.$key";
+    }
+
+    public static function setting(int $id, string $key, string $default = ''): string
+    {
+        return (string)(Db::setting(self::key($id, $key)) ?? $default);
+    }
+
+    public static function setSetting(int $id, string $key, string $value): void
+    {
+        Db::setSetting(self::key($id, $key), $value);
+    }
+
+    /** Texting runs in Leads for this workspace (Home Detroit; others once their number and settings exist: sms_ready). */
+    public static function texts(?int $id = null): bool
+    {
+        $id ??= self::current();
+        return $id === self::DETROIT || self::setting($id, 'sms_ready') === '1';
+    }
+
+    /** Auto mode (automatic texting + planner) of a workspace. */
+    public static function autoOn(?int $id = null): bool
+    {
+        $id ??= self::current();
+        return self::texts($id) && self::setting($id, 'sms_enabled') === '1' && self::setting($id, 'sms_auto') === '1';
+    }
+
+    /** Unread seller replies of a workspace. */
+    public static function unread(?int $id = null): int
+    {
+        return (int)Db::val('SELECT COUNT(*) FROM sms_threads WHERE unread = 1 AND workspace_id = ?', [$id ?? self::current()]);
+    }
+
+    /** Public-record sources of a workspace, for the footer. */
+    public static function sources(?int $id = null): string
+    {
+        $w = self::get($id ?? self::current());
+        return match ($w['state']) {
+            'MI' => 'Wayne and Macomb County Treasurers, City of Detroit',
+            'TX' => 'Texas county tax offices',
+            default => $w['counties'] ? implode(', ', array_map(static fn($c) => ucwords(strtolower($c)), $w['counties'])) . ' county records' : 'county public records',
+        };
+    }
 }

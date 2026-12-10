@@ -33,6 +33,7 @@ TOKEN=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/admin" | csrf)
 RUN=$(curl -sS -b "$JAR" -c "$JAR" --max-time 90 --data-urlencode "_csrf=$TOKEN" "$BASE/admin/run.json")
 if grep -q '"pending"' <<<"$RUN" && grep -q '"log"' <<<"$RUN"; then echo "ok   POST /admin/run.json: $(cut -c1-300 <<<"$RUN")"; else echo "FAIL /admin/run.json: $(cut -c1-300 <<<"$RUN")"; fails=$((fails+1)); fi
 page /lists "Tired landlords"
+page / "Wayne and Macomb County Treasurers"
 page /leads "Suggested searches"
 page "/leads?all%5B%5D=sheriff_sale&s=sheriff" "Small list, highest urgency"
 page "/leads?m%5Blandlord%5D=all&m%5Bblight%5D=any&m%5Bfire%5D=any&min=0" "Motivators"
@@ -116,6 +117,12 @@ page "/leads?county=TARRANT&min=0" "Tarrant"
 page / "Tarrant tax roll loaded"
 page / "Dallas tax roll loaded"
 page "/leads?county=DALLAS&min=0" "Leads"
+# per-workspace environment: Kortwin has no texting yet, so no Home Detroit auto switch or SMS page
+page / "Texting not set up"
+page /sms "has no texting in Leads yet"
+page / "Texas county tax offices"
+AU=$(curl -sS -b "$JAR" -c "$JAR" -o /dev/null -w '%{http_code}' --data-urlencode "_csrf=$TOKEN" --data-urlencode "do=play" --data-urlencode "back=/" "$BASE/sms/auto")
+if [ "$AU" = 302 ]; then echo "ok   POST /sms/auto refused for Kortwin"; else echo "FAIL /sms/auto Kortwin: $AU"; fails=$((fails+1)); fi
 page /campaigns "Campaigns"
 curl -sS -b "$JAR" -c "$JAR" -o /dev/null --data-urlencode "_csrf=$TOKEN" --data-urlencode "ws=1" --data-urlencode "back=/" "$BASE/workspace"
 page /lists "Tired landlords"
