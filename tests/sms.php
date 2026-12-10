@@ -336,6 +336,18 @@ check(SmsPlanner::budget() === null, 'pacing off: no budget, sender as before');
 Db::setSetting('sms_goal_pacing', '1');
 Db::setSetting('sms_budget', '');
 
+// pacing on real Podio leads (v1.21.1): reply-to-push delay, leads still expected today from texts already sent
+check(SmsPlanner::arrived(0, []) === 0.0 && SmsPlanner::arrived(2, [1, 1, 1]) > SmsPlanner::arrived(2, []) && SmsPlanner::arrived(500, [1, 2]) > 0.99
+    && SmsPlanner::arrived(1, [5]) < SmsPlanner::arrived(6, [5]), 'pacing: share of leads in grows with time and with measured delays');
+$yP = ['new' => 0.1, 'fu1' => 0.1, 'fu2' => 0.1, 'fu3' => 0.1, 'fu4' => 0.1];
+$before = SmsPlanner::pendingToday($yP, []);
+Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, created_at) VALUES ('3135559010', 'outbound', 'p', 0, 'delivered', UTC_TIMESTAMP())");
+$added = SmsPlanner::pendingToday($yP, []) - $before;
+check($added > 0 && $added < 0.1, 'pacing: a text just sent adds part of its 0.1 lead as still expected today: ' . round($added, 3));
+$sh = SmsPlanner::sameDayShare([]);
+check($sh >= 0.5 && $sh <= 1.0, 'pacing: same-day share of new texts is between half and all: ' . $sh);
+Db::run("DELETE FROM sms_messages WHERE phone = '3135559010'");
+
 // ---------------------------------------------------------------- always-on sender
 check(strlen(Sms::workerToken()) === 64 && Sms::workerToken() === Sms::workerToken(), 'sender token is stable');
 Db::setSetting('sms_enabled', '0');

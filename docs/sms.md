@@ -114,7 +114,7 @@ The planner follows the same rule:
 
 On by default (`sms_goal_pacing`, /sms). Every planner run (from 7 a.m.):
 - **Target.** Goal × (1 + margin), default 15 × 1.2 = 18 leads. While a newly published list is being worked: up to `sms_fresh_goal_pct` of the goal (150% = 22.5).
-- **Gap.** Target minus the better of: Podio pushes today, and leads expected from texts already sent.
+- **Gap (v1.21.1: real Podio leads).** Target minus leads **actually in Podio today** minus leads **still expected today** from texts already sent (last 3 days). "Still expected" = each text's yield × the share of its leads that land between now and midnight, from the measured delay between a text and its Podio push (last 60 days, on a prior of half in ~3 h). A slow day (few pushes) therefore sends more, a good day stops early. Texts still to send are booked for gap ÷ the share of their leads that land today (at least half), so later texts are sent in larger numbers.
 - **Budget.** Only the texts that close the gap at the plan's measured yield, booked in the send order above. It's stored as today's text budget (`sms_budget`).
 
 The sender:

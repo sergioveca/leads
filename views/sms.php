@@ -47,6 +47,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
       <?php $bud = \Leads\SmsPlanner::budget(); if ($bud !== null): $bl = max(0, (int)$bud['total'] - (int)$stats['sent_today']); ?>
       <dt>Text budget</dt><dd><b><?= number_format((int)$bud['total']) ?></b> texts today to reach ~<?= e((string)$bud['target']) ?> leads
         (goal + <?= (int)$settings['sms_goal_margin'] ?>%<?= !empty($pd['fresh']) ? ', new list being worked: up to ' . (int)$settings['sms_fresh_goal_pct'] . '% of the goal' : '' ?>)
+        <?php if (isset($bud['pending'])): ?>· <?= (int)$bud['podio'] ?> in Podio + ~<?= e((string)$bud['pending']) ?> still expected today from texts sent<?php endif; ?>
         · <?= number_format($bl) ?> left<?= $bl === 0 ? ' · <span class="status-ok">goal reached, no more texts today</span>' : '' ?></dd>
       <?php endif; ?>
       <dt>Room left today</dt><dd><?= number_format((int)($pd['room'] ?? $plan['capacity'])) ?> texts fit at the <?= e($plan['pace']) ?> pause</dd>

@@ -154,6 +154,74 @@ final class SmsPlanner
         return [$lo, $hi];
     }
 
+    /** Prior weight of the reply-to-push delay (pushes counted as measured on top of it). */
+    private const LAG_PRIOR = 10;
+
+    /** Hours from a text to its Podio push (the seller replies, then we push), for pushes of the last 60 days, sorted. */
+    public static function pushLags(): array
+    {
+        $lags = [];
+        foreach (Db::all('SELECT pp.phone, MIN(pp.created_at) AS pushed FROM podio_pushes pp JOIN sms_threads t ON t.phone = pp.phone
+                          WHERE pp.created_at >= UTC_TIMESTAMP() - INTERVAL 60 DAY GROUP BY pp.phone') as $r) {
+            $firstIn = Db::val("SELECT MIN(created_at) FROM sms_messages WHERE phone = ? AND direction = 'inbound'", [$r['phone']]);
+            if (!$firstIn) {
+                continue;
+            }
+            $sent = Db::val("SELECT MAX(created_at) FROM sms_messages WHERE phone = ? AND direction = 'outbound' AND step IS NOT NULL AND status <> 'error'
+                             AND created_at <= ?", [$r['phone'], $firstIn]);
+            if ($sent) {
+                $lags[] = max(0.0, (strtotime($r['pushed'] . ' UTC') - strtotime($sent . ' UTC')) / 3600);
+            }
+        }
+        sort($lags);
+        return $lags;
+    }
+
+    /** Share of a text's Podio leads already in $hours after it: measured delays on top of a prior (half in ~3 h). */
+    public static function arrived(float $hours, array $lags): float
+    {
+        if ($hours <= 0) {
+            return 0.0;
+        }
+        $in = 0;
+        foreach ($lags as $l) {
+            if ($l <= $hours) {
+                $in++;
+            }
+        }
+        return ($in + self::LAG_PRIOR * (1 - exp(-$hours / 4.0))) / (count($lags) + self::LAG_PRIOR);
+    }
+
+    /**
+     * Podio leads still expected today (by midnight Detroit) from texts already sent in the last 3 days: per text, its
+     * kind's yield × the share of its leads that arrive between now and midnight. Leads already in are counted as
+     * Podio pushes, so a slow day sends more and a good day stops early.
+     */
+    public static function pendingToday(array $y, array $lags, ?\DateTimeImmutable $now = null): float
+    {
+        $now ??= Sms::now();
+        $toMidnight = ($now->setTime(0, 0)->modify('+1 day')->getTimestamp() - $now->getTimestamp()) / 3600;
+        $pending = 0.0;
+        foreach (Db::all("SELECT step, FLOOR(TIMESTAMPDIFF(MINUTE, created_at, UTC_TIMESTAMP()) / 15) AS b, COUNT(*) AS n FROM sms_messages
+                          WHERE direction = 'outbound' AND step IS NOT NULL AND status <> 'error' AND created_at >= UTC_TIMESTAMP() - INTERVAL 3 DAY
+                          GROUP BY step, b") as $r) {
+            $age = max(0.0, ((int)$r['b'] * 15 + 7.5) / 60);
+            $yk = $y[self::kind((int)$r['step'])] ?? 0.0;
+            $pending += (int)$r['n'] * $yk * max(0.0, self::arrived($age + $toMidnight, $lags) - self::arrived($age, $lags));
+        }
+        return $pending;
+    }
+
+    /** Share of the leads from texts still to send today that arrive by midnight (texts mid-way through the rest of the window), at least half. */
+    public static function sameDayShare(array $lags, ?\DateTimeImmutable $now = null): float
+    {
+        $now ??= Sms::now();
+        $start = max($now->getTimestamp(), Sms::at($now, Sms::setting('sms_start'))->getTimestamp());
+        $end = max($start, Sms::at($now, Sms::setting('sms_end'))->getTimestamp());
+        $midnight = $now->setTime(0, 0)->modify('+1 day')->getTimestamp();
+        return max(0.5, self::arrived(($midnight - ($start + $end) / 2) / 3600, $lags));
+    }
+
     /** Podio leads pushed today. */
     public static function podioToday(): int
     {
@@ -418,6 +486,19 @@ final class SmsPlanner
 
         $pace = 'normal';
         $fresh = Sms::freshListActive();
+        // goal pacing (v1.20.8): leads actually in Podio today + leads still expected today from texts already sent; the
+        // gap is what today's texts must bring by midnight (more texts when only part of their leads land today)
+        $target = self::target($goal, $fresh);
+        $pacing = Sms::setting('sms_goal_pacing') === '1';
+        $need = $podio = $pending = $share = null;
+        if ($pacing) {
+            $lags = self::pushLags();
+            $podio = self::podioToday();
+            $pending = self::pendingToday($y, $lags, $now);
+            $need = max(0.0, $target - $podio - $pending);
+            $share = self::sameDayShare($lags, $now);
+            $goalLeft = $need / $share;
+        }
         $plan = self::solve($goalLeft, self::capacity('normal', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh);
         if ($plan['expected'] < $goalLeft - 0.01) {
             $fast = self::solve($goalLeft, self::capacity('fast', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh);
@@ -431,21 +512,18 @@ final class SmsPlanner
         $pace = self::pace();
         $room = $plan['capacity'];
 
-        // goal pacing: book only the texts that reach the goal + margin (fewer texts, credits and STOPs; the pool lasts
-        // longer). Leads so far = the better of Podio pushes today and what today's texts are expected to bring.
-        $target = self::target($goal, $fresh);
-        $need = null;
-        if (Sms::setting('sms_goal_pacing') === '1') {
-            $need = max(0.0, $target - max($expectedSent, (float)self::podioToday()));
+        // goal pacing: book only the texts that close today's gap in Podio leads (fewer texts, credits and STOPs on a
+        // good day; more on a slow one, up to the room in the window)
+        if ($pacing) {
             for ($i = 0; $i < 2; $i++) {
-                $texts = self::textsFor($need, $plan);
+                $texts = self::textsFor($need / $share, $plan);
                 if ($texts >= self::planned($plan)) {
                     break;
                 }
-                $plan = self::solve($need, $texts, $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh);
+                $plan = self::solve($need / $share, $texts, $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh);
             }
             Db::setSetting('sms_budget', (string)json_encode(['day' => $today, 'total' => Sms::sentToday() + self::planned($plan),
-                'target' => round($target, 1), 'need' => round($need, 1)]));
+                'target' => round($target, 1), 'need' => round($need, 1), 'podio' => $podio, 'pending' => round($pending, 1), 'share' => round($share, 2)]));
         }
 
         // act: queue the traced leads the plan uses, start tracing what the gap needs
@@ -490,8 +568,8 @@ final class SmsPlanner
             } elseif ($traceable <= 0) {
                 $why[] = 'no untraced leads left in the pool (add data or lower the minimum score)';
             } elseif ($budget - $spent <= 0 || $traceMax <= $plan['trace_numbers']) {
-                $need = (int)ceil(($goal - $expected) / max(0.0001, $y['new']) / $rates['npl'] * $rates['cpl']);
-                $why[] = "today's credits budget (" . number_format($budget) . "); about " . number_format($need) . ' more credits would close it';
+                $more = (int)ceil(($goal - $expected) / max(0.0001, $y['new']) / $rates['npl'] * $rates['cpl']);
+                $why[] = "today's credits budget (" . number_format($budget) . "); about " . number_format($more) . ' more credits would close it';
             }
             if ($plan['capacity'] <= array_sum(array_map(static fn($a) => $a['n'], $plan['alloc']))) {
                 $why[] = 'texts that fit in the window (' . number_format($plan['capacity']) . ' at the ' . $pace . ' pause)';
@@ -500,7 +578,8 @@ final class SmsPlanner
         }
         $detail = ['yields' => $yields, 'sent' => $sent, 'due' => $due, 'alloc' => $plan['alloc'], 'traced_numbers' => $tracedNumbers,
             'credits_per_lead' => round($rates['cpl'], 2), 'numbers_per_lead' => round($rates['npl'], 2), 'traceable' => $traceable, 'did' => $did,
-            'room' => $room, 'fresh' => $fresh, 'target' => round($target, 1), 'need' => $need === null ? null : round($need, 1)];
+            'room' => $room, 'fresh' => $fresh, 'target' => round($target, 1), 'need' => $need === null ? null : round($need, 1),
+            'podio' => $podio, 'pending' => $pending === null ? null : round($pending, 1)];
         Db::run(
             'INSERT INTO sms_plans (day, goal, expected, expected_sent, capacity, pace, credits_budget, credits_spent, short_reason, detail, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
@@ -599,7 +678,9 @@ final class SmsPlanner
         return 'goal ' . (int)$p['goal'] . ' leads · expected ' . number_format((float)$p['expected'], 1)
             . ' · ' . number_format($sentTotal) . ' sent, ' . number_format($fu + $first) . ' more planned (' . number_format($fu) . ' follow-ups, ' . number_format($first) . ' first texts'
             . ((int)($alloc['trace']['n'] ?? 0) > 0 ? ', ' . number_format((int)$alloc['trace']['n']) . ' from new traces' : '') . ')'
-            . (isset($d['need']) ? ' · pacing to ' . $d['target'] . ' leads' . ((float)$d['need'] <= 0 ? ' (reached: no more texts today)' : '') : '')
+            . (isset($d['need']) ? ' · pacing to ' . $d['target'] . ' leads in Podio'
+                . (isset($d['pending']) ? ' (' . (int)$d['podio'] . ' in, ~' . $d['pending'] . ' more expected from texts sent)' : '')
+                . ((float)$d['need'] <= 0 ? ' · reached: no more texts today' : '') : '')
             . ' · pace ' . $p['pace'] . ' · credits ' . number_format((int)$p['credits_spent']) . ' of ' . number_format((int)$p['credits_budget'])
             . ($p['short_reason'] ? ' · ' . $p['short_reason'] : '');
     }
