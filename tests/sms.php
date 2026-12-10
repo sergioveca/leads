@@ -272,15 +272,20 @@ $y = ['new' => 0.05, 'fu1' => 0.02, 'fu2' => 0.01, 'fu3' => 0.005];
 $due = ['new' => 0, 'fu1' => 50, 'fu2' => 0, 'fu3' => 0];
 $p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 1000);
 check($p['trace_numbers'] === 70 && abs($p['expected'] - 5.0) < 0.001 && $p['alloc']['traced']['n'] === 30 && $p['alloc']['due_fu1']['n'] === 0,
-    'solve: 30 traced + 20 traces in spare room, then 50 traces in place of follow-ups (5.0 leads): ' . json_encode($p));
+    'solve, fresh list: 30 traced, then 70 traces of the list for the gap before follow-ups (5.0 leads): ' . json_encode($p));
 $p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 0);
 check($p['trace_numbers'] === 0 && abs($p['expected'] - 2.5) < 0.001 && $p['alloc']['due_fu1']['n'] === 50, 'solve without credits: free texts only (2.5 leads)');
 $p = SmsPlanner::solve(1, 100, $y, $due, 30, 0, 20);
-check($p['trace_numbers'] === 20 && $p['alloc']['traced']['n'] === 30 && $p['alloc']['due_fu1']['n'] === 50,
-    'solve: goal met anyway: new contacts still use the credits budget, follow-ups fill the rest: ' . json_encode($p));
+check($p['trace_numbers'] === 0 && $p['alloc']['traced']['n'] === 30 && $p['alloc']['due_fu1']['n'] === 50,
+    'solve: goal met with free texts: no credits spent, follow-ups fill the rest: ' . json_encode($p));
 $p = SmsPlanner::solve(1, 60, $y, ['new' => 0, 'fu1' => 0, 'fu2' => 500, 'fu3' => 0], 30, 0, 20);
-check($p['alloc']['traced']['n'] === 30 && $p['trace_numbers'] === 20 && $p['alloc']['due_fu2']['n'] === 10,
+check($p['alloc']['traced']['n'] === 30 && $p['trace_numbers'] === 0 && $p['alloc']['due_fu2']['n'] === 30,
     'solve: follow-ups never crowd out first texts, even when plenty are due');
+$p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 1000, true, 10);
+check($p['alloc']['traced']['n'] === 30 && $p['alloc']['due_fu1']['n'] === 50 && $p['trace_numbers'] === 20,
+    'solve, fresh list: its 10 traces, then follow-ups, then other traces only for spare room: ' . json_encode($p));
+check(SmsPlanner::capFollowups(['new' => 900, 'fu1' => 300, 'fu2' => 400, 'fu3' => 0], $y, 500) === ['new' => 900, 'fu1' => 300, 'fu2' => 200, 'fu3' => 0],
+    'follow-ups capped at the daily max, best yield first, first texts untouched');
 // no fresh list: follow-ups are booked first and never swapped for traces; new contacts fill the rest
 $p = SmsPlanner::solve(15, 100, $y, $due, 30, 0, 1000, false);
 check($p['alloc']['due_fu1']['n'] === 50 && $p['alloc']['traced']['n'] === 30 && $p['trace_numbers'] === 20,

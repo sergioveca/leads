@@ -343,6 +343,18 @@ final class SmsPlanner
         return $out;
     }
 
+    /** Due follow-ups limited to $max for the rest of today, best yield first (first texts untouched). */
+    public static function capFollowups(array $due, array $y, int $max): array
+    {
+        $fu = array_filter(array_keys($due), static fn($k) => $k !== 'new');
+        usort($fu, static fn($a, $b) => ($y[$b] ?? 0) <=> ($y[$a] ?? 0));
+        foreach ($fu as $k) {
+            $due[$k] = min((int)$due[$k], $max);
+            $max -= $due[$k];
+        }
+        return $due;
+    }
+
     /** Texts sent today per kind. */
     public static function sentByKind(): array
     {
@@ -363,10 +375,14 @@ final class SmsPlanner
      * @param array<string,int> $due queued threads due today per kind
      * @return array{expected:float, alloc:array, trace_numbers:int, traced_numbers:int, capacity:int}
      */
-    public static function solve(float $goalLeft, int $capacity, array $y, array $due, int $tracedNumbers, int $pendingNumbers, int $traceNumbersMax, bool $freshList = true): array
+    public static function solve(float $goalLeft, int $capacity, array $y, array $due, int $tracedNumbers, int $pendingNumbers, int $traceNumbersMax,
+                                 bool $freshList = true, int $freshTraceMax = -1): array
     {
-        // $freshList: a newly published list is being worked, so new contacts come before follow-ups (as on Macomb's
-        // 2027 day). Otherwise due follow-ups are booked first and never swapped out for new traces.
+        // $freshList: a newly published list is being worked, so its new contacts come before follow-ups (as on Macomb's
+        // 2027 day): already traced first, then traces of that list ($freshTraceMax numbers). Otherwise due follow-ups
+        // are booked first. Credits (v1.21.2) are spent only for the gap that free texts leave, and follow-ups are
+        // never swapped out for new traces: behind on the goal = more follow-ups, not more credits.
+        $freshTraceMax = $freshTraceMax < 0 ? $traceNumbersMax : min($freshTraceMax, $traceNumbersMax);
         // free groups, best yield first; "traced" = leads already traced, never texted; "pending" = today's trace batch in progress
         $groups = [];
         foreach ($due as $k => $n) {
@@ -378,12 +394,13 @@ final class SmsPlanner
         $left = $capacity;
         $alloc = [];
         $expected = 0.0;
-        // new traces within today's credits budget are always used too (new contacts every day), ahead of follow-ups
         $trace = 0;
-        $order = $freshList ? [...$first, ['key' => 'trace'], ...$groups] : [...$groups, ...$first, ['key' => 'trace']];
+        $order = $freshList ? [...$first, ['key' => 'trace'], ...$groups] : [...$groups, ...$first];
         foreach ($order as $g) {
             if ($g['key'] === 'trace') {
-                $trace = max(0, min($left, $traceNumbersMax));
+                // the fresh list's traces: only what the gap needs
+                $gapTexts = $expected < $goalLeft ? (int)ceil(($goalLeft - $expected) / max(0.0001, $y['new'])) : 0;
+                $trace = max(0, min($left, $freshTraceMax, $gapTexts));
                 $left -= $trace;
                 $expected += $trace * $y['new'];
                 continue;
@@ -393,13 +410,13 @@ final class SmsPlanner
             $left -= $n;
             $expected += $n * $g['yield'];
         }
-        // still short: new traces in place of texts that yield less (when the budget allows more than fit)
+        // still short: new traces in spare room, then in place of texts that yield less (never follow-ups)
         $low = array_values(array_filter(array_keys($alloc), static fn($k) => $alloc[$k]['yield'] < $y['new'] && $alloc[$k]['n'] > 0
-            && ($freshList || !str_starts_with($k, 'due_'))));
+            && !str_starts_with($k, 'due_')));
         usort($low, static fn($a, $b) => $alloc[$a]['yield'] <=> $alloc[$b]['yield']);
         while ($expected < $goalLeft && $trace < $traceNumbersMax) {
             if ($left > 0) {
-                $take = (int)min($left, $traceNumbersMax - $trace);
+                $take = (int)min($left, $traceNumbersMax - $trace, max(1, (int)ceil(($goalLeft - $expected) / max(0.0001, $y['new']))));
                 $left -= $take;
                 $trace += $take;
                 $expected += $take * $y['new'];
@@ -484,6 +501,9 @@ final class SmsPlanner
         $affordable = max(0, (int)floor(($budget - $spent) / $rates['cpl']) - $pendingLeads);
         $traceMax = $hasDm ? (int)floor(min($affordable, $traceable) * $rates['npl']) : 0;
 
+        // follow-ups: at most sms_fu_daily_max a day (best yield first); behind on the goal, they fill the gap before credits
+        $due = self::capFollowups($due, $y, max(0, (int)Sms::setting('sms_fu_daily_max') - array_sum(array_diff_key($sent, ['new' => 0]))));
+        $freshTraceMax = $hasDm ? (int)floor(min($affordable, Sms::freshTraceable()) * $rates['npl']) : 0;
         $pace = 'normal';
         $fresh = Sms::freshListActive();
         // goal pacing (v1.20.8): leads actually in Podio today + leads still expected today from texts already sent; the
@@ -499,9 +519,9 @@ final class SmsPlanner
             $share = self::sameDayShare($lags, $now);
             $goalLeft = $need / $share;
         }
-        $plan = self::solve($goalLeft, self::capacity('normal', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh);
+        $plan = self::solve($goalLeft, self::capacity('normal', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh, $freshTraceMax);
         if ($plan['expected'] < $goalLeft - 0.01) {
-            $fast = self::solve($goalLeft, self::capacity('fast', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh);
+            $fast = self::solve($goalLeft, self::capacity('fast', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh, $freshTraceMax);
             if ($fast['expected'] > $plan['expected'] + 0.01) {
                 [$plan, $pace] = [$fast, 'fast'];
             }
@@ -520,7 +540,7 @@ final class SmsPlanner
                 if ($texts >= self::planned($plan)) {
                     break;
                 }
-                $plan = self::solve($need / $share, $texts, $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh);
+                $plan = self::solve($need / $share, $texts, $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh, $freshTraceMax);
             }
             Db::setSetting('sms_budget', (string)json_encode(['day' => $today, 'total' => Sms::sentToday() + self::planned($plan),
                 'target' => round($target, 1), 'need' => round($need, 1), 'podio' => $podio, 'pending' => round($pending, 1), 'share' => round($share, 2)]));

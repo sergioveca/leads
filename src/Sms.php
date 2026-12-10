@@ -56,6 +56,7 @@ final class Sms
         'sms_goal_pacing' => '1',        // goal pacing: a daily text budget from the goal, spread evenly over the window
         'sms_goal_margin' => '20',       // % over the goal the budget aims for (replies keep coming after the texts)
         'sms_fresh_goal_pct' => '150',   // a newly published list is being worked: aim for up to this % of the goal
+        'sms_fu_daily_max' => '500',     // follow-ups a day at most (behind on the goal: follow-ups before new traces)
         'sms_pace_max' => '180',         // longest pause between two texts when pacing, in seconds
     ];
 
@@ -131,6 +132,7 @@ final class Sms
         $int('sms_goal_margin', 0, 200);
         $int('sms_fresh_goal_pct', 100, 400);
         $int('sms_pace_max', 10, 900);
+        $int('sms_fu_daily_max', 0, 2000);
         $int('sms_deadline_day', 15, 120);
         $fu = array_values(array_filter(array_map('intval', preg_split('/[^\d]+/', (string)($in['sms_followup_days'] ?? '')) ?: []), static fn($d) => $d > 0 && $d <= 90));
         sort($fu);
@@ -1116,6 +1118,13 @@ final class Sms
         }
         return (bool)Db::val("SELECT 1 FROM sms_threads t JOIN properties p ON p.parcel_id = t.parcel_id
                               WHERE t.state = 'active' AND t.step = 0 AND " . self::FRESH_LIST_SQL . " LIMIT 1");
+    }
+
+    /** Untraced leads on a fresh published list that auto mode may trace (they get credits first). */
+    public static function freshTraceable(): int
+    {
+        [$w, $p] = self::eligibleWhere();
+        return (int)Db::val("SELECT COUNT(*) FROM properties p WHERE $w AND p.traced_at IS NULL AND " . self::FRESH_LIST_SQL, $p);
     }
 
     /** Picks $n leads: fresh foreclosure lists first, then the best scores plus sms_explore_pct % at random (to learn what works). */

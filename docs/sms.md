@@ -121,6 +121,8 @@ The sender:
 - spreads what is left of the budget evenly over the rest of the window (pause = seconds left ÷ texts left, ±30%), between the normal minimum pause and `sms_pace_max` (180 s);
 - stops for the day once the budget is used.
 
+**Follow-ups before credits (v1.21.2).** When behind on the goal, the planner books due follow-ups (delivered, no reply: failed numbers are already stopped), including the backlog from the campaigns sent before Dec 9, before it spends DealMachine credits. Follow-ups are capped at `sms_fu_daily_max` a day (500, best yield first) and are never swapped out for new traces. Credits are spent only for the gap free texts leave, so unspent credits roll over (the daily allowance is credits left ÷ sending days left in the billing cycle). A fresh published list (Macomb 2027) still comes first: its already-traced numbers, then its traces, then follow-ups.
+
 Follow-ups count toward the budget. The ones not sent stay due and go first the next sending day (after a fresh list's first texts).
 
 Turning it off restores the earlier behavior: use the whole window at the normal or fast pause.

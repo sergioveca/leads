@@ -179,7 +179,9 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
             Fresh lists first, then follow-ups, then other first texts.</span></p>
         <p class="filters"><label>Margin %<input type="number" name="sms_goal_margin" min="0" max="200" value="<?= e($settings['sms_goal_margin']) ?>" style="width:70px"></label>
           <label>New list days, % of goal<input type="number" name="sms_fresh_goal_pct" min="100" max="400" value="<?= e($settings['sms_fresh_goal_pct']) ?>" style="width:70px"></label>
-          <label>Longest pause (s)<input type="number" name="sms_pace_max" min="10" max="900" value="<?= e($settings['sms_pace_max']) ?>" style="width:70px"></label></p>
+          <label>Longest pause (s)<input type="number" name="sms_pace_max" min="10" max="900" value="<?= e($settings['sms_pace_max']) ?>" style="width:70px"></label>
+          <label>Follow-ups a day, max<input type="number" name="sms_fu_daily_max" min="0" max="2000" value="<?= e($settings['sms_fu_daily_max']) ?>" style="width:70px"></label>
+          <span class="mute small">Behind on the goal: due follow-ups go out before credits are spent on new traces (fresh lists are still traced first).</span></p>
         <p class="filters"><label>Podio leads a day (goal)<input type="number" name="sms_target_leads" min="1" max="200" value="<?= e($settings['sms_target_leads']) ?>"></label>
           <label>Credits a day<input type="number" name="sms_credits_day" min="0" max="20000" value="<?= e($settings['sms_credits_day']) ?>"></label>
           <span class="mute small">Credits 0 = automatic: credits left this month ÷ sending days left.</span></p>
