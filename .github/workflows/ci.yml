@@ -66,6 +66,8 @@ jobs:
         run: php tests/smoke.php
 
       - name: Detroit sources (live ArcGIS)
+        # the city's servers time out now and then (HTTP 504): report it, but don't block the web page checks
+        continue-on-error: true
         run: php tests/sources_live.php
 
       - name: Web pages
