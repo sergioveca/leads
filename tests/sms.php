@@ -294,7 +294,17 @@ $p = SmsPlanner::solve(1, 60, $y, ['new' => 0, 'fu1' => 0, 'fu2' => 500, 'fu3' =
 check($p['alloc']['due_fu2']['n'] === 60 && $p['alloc']['traced']['n'] === 0, 'solve, normal day: due follow-ups take the room first');
 // the sender's order: fresh-list first texts, then follow-ups, then other first texts
 $o = Sms::sendOrderSql($y);
-check(str_contains($o, 'THEN 0 WHEN t.step > 0 THEN 1 ELSE 2'), 'send order: fresh list, follow-ups, other first texts');
+check(str_contains($o, 'THEN 0 WHEN t.step > 0 THEN 1 ELSE 2'), 'send order: fresh list first among first texts');
+$half = static fn(): float => 0.5;
+$mx = Sms::mixOrder(range(1, 100), range(-100, -1), 0, 0, 0.67, 30, $half);
+$mxNew = count(array_filter($mx, static fn($v) => $v > 0));
+check(count($mx) === 30 && $mxNew >= 19 && $mxNew <= 21 && $mx[0] === 1 && in_array(-100, $mx, true), "send mix: 2 first texts per follow-up, both from the start ($mxNew of 30 new)");
+$mx = Sms::mixOrder(range(1, 100), range(-100, -1), 210, 731, 0.67, 30, $half);
+check(count(array_filter($mx, static fn($v) => $v > 0)) === 30, 'send mix: behind on first texts today, the run catches up with first texts');
+$mx = Sms::mixOrder([1, 2], range(-100, -1), 0, 0, 0.67, 10, $half);
+check(count($mx) === 10 && count(array_filter($mx, static fn($v) => $v > 0)) === 2, 'send mix: follow-ups fill in when first texts run out');
+$mx = Sms::mixOrder(range(1, 50), [], 0, 900, 0.1, 10, $half);
+check(count($mx) === 10, 'send mix: first texts fill in when no follow-ups are due');
 // slow pauses so neither pace hits the daily cap, whatever the hour the tests run
 Db::setSetting('sms_gap_min', '100');
 Db::setSetting('sms_gap_max', '200');

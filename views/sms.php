@@ -176,10 +176,11 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
             only to close the gap, and speeds up when behind. No approval.</span></p>
         <p><label><input type="checkbox" name="sms_goal_pacing" value="1" <?= $settings['sms_goal_pacing'] === '1' ? 'checked' : '' ?>> <b>Goal pacing</b></label>
           <span class="mute small">Sends only the texts that reach the goal plus a margin, spread evenly over the day; stops when they are out.
-            Fresh lists first, then follow-ups, then other first texts.</span></p>
+            First texts and follow-ups go out together all day (fresh lists first among first texts).</span></p>
         <p class="filters"><label>Margin %<input type="number" name="sms_goal_margin" min="0" max="200" value="<?= e($settings['sms_goal_margin']) ?>" style="width:70px"></label>
           <label>New list days, % of goal<input type="number" name="sms_fresh_goal_pct" min="100" max="400" value="<?= e($settings['sms_fresh_goal_pct']) ?>" style="width:70px"></label>
           <label>Longest pause (s)<input type="number" name="sms_pace_max" min="10" max="900" value="<?= e($settings['sms_pace_max']) ?>" style="width:70px"></label>
+          <label>First texts share %<input type="number" name="sms_new_share" min="0" max="100" value="<?= e($settings['sms_new_share']) ?>" style="width:70px"></label>
           <label>Follow-ups a day, max<input type="number" name="sms_fu_daily_max" min="0" max="2000" value="<?= e($settings['sms_fu_daily_max']) ?>" style="width:70px"></label>
           <span class="mute small">Behind on the goal: due follow-ups go out before credits are spent on new traces (fresh lists are still traced first).</span></p>
         <p class="filters"><label>Podio leads a day (goal)<input type="number" name="sms_target_leads" min="1" max="200" value="<?= e($settings['sms_target_leads']) ?>"></label>

@@ -99,12 +99,13 @@ decides, acts, and re-decides with what was actually sent. Turn it on with **Pla
 - `sms_plans` keeps each day's plan (goal, expected, capacity, pace, credits, detail). The "Today's plan" card on `/sms`
   shows it per kind: sent, planned, leads per 100 texts and what that rate is measured on.
 
-## Send order (v1.20.6, Sergio's rule)
+## Send mix (v1.21.3, Sergio's rule; replaces the v1.20.6 strict order)
 
-The sender texts by importance, not by arrival:
-1. **First texts to a newly published list.** This means a pending tax-foreclosure list that arrived in the last 21 days (`Sms::FRESH_LIST_SQL`, e.g. Macomb 2027). It's a race with other buyers.
-2. **Due follow-ups**, best expected yield first.
-3. **Other first texts.**
+Leaving one kind of text for the end of the day means late texts (fewer replies, less time for Tom to call). So the sender mixes them all day (`Sms::mixOrder`):
+- **Share.** `sms_new_share` (default 67%, "First texts share %" on /sms) of today's texts are first texts, the rest due follow-ups. Before each text it compares today's share so far with the target (with a little jitter), so a day that is behind on first texts catches up first.
+- **First texts:** newly published list first (a pending tax-foreclosure list that arrived in the last 21 days, `Sms::FRESH_LIST_SQL`, e.g. Macomb 2027: a race with other buyers), then best score.
+- **Follow-ups:** most overdue first, then best expected yield.
+- When one kind runs out, the other fills the rest of the day.
 
 The planner follows the same rule:
 - **While a fresh list is being worked:** new contacts are booked ahead of follow-ups. Fewer follow-ups that day is expected.

@@ -56,6 +56,7 @@ final class Sms
         'sms_goal_pacing' => '1',        // goal pacing: a daily text budget from the goal, spread evenly over the window
         'sms_goal_margin' => '20',       // % over the goal the budget aims for (replies keep coming after the texts)
         'sms_fresh_goal_pct' => '150',   // a newly published list is being worked: aim for up to this % of the goal
+        'sms_new_share' => '67',         // share of today's texts that are first texts (rest follow-ups), mixed all day
         'sms_fu_daily_max' => '500',     // follow-ups a day at most (behind on the goal: follow-ups before new traces)
         'sms_pace_max' => '180',         // longest pause between two texts when pacing, in seconds
     ];
@@ -133,6 +134,7 @@ final class Sms
         $int('sms_fresh_goal_pct', 100, 400);
         $int('sms_pace_max', 10, 900);
         $int('sms_fu_daily_max', 0, 2000);
+        $int('sms_new_share', 0, 100);
         $int('sms_deadline_day', 15, 120);
         $fu = array_values(array_filter(array_map('intval', preg_split('/[^\d]+/', (string)($in['sms_followup_days'] ?? '')) ?: []), static fn($d) => $d > 0 && $d <= 90));
         sort($fu);
@@ -301,6 +303,38 @@ final class Sms
     }
 
     /** Messages sent today (Detroit day), for the daily cap. */
+    /** [first texts, follow-ups] sent today. */
+    public static function sentTodaySplit(): array
+    {
+        $r = Db::one("SELECT COALESCE(SUM(step = 0), 0) AS n, COALESCE(SUM(step > 0), 0) AS f FROM sms_messages
+                      WHERE direction = 'outbound' AND created_at >= ? AND status <> 'error' AND step IS NOT NULL", [self::todayUtc()]);
+        return [(int)($r['n'] ?? 0), (int)($r['f'] ?? 0)];
+    }
+
+    /**
+     * Order of one send run: first texts and follow-ups mixed so today's share of first texts tends to $share, with a
+     * little jitter so the pattern isn't fixed. When one list runs out the other fills the rest.
+     */
+    public static function mixOrder(array $new, array $fu, int $newSent, int $fuSent, float $share, int $limit, ?callable $rand = null): array
+    {
+        $rand ??= static fn(): float => mt_rand() / mt_getrandmax();
+        $out = [];
+        $i = $j = 0;
+        $nn = count($new);
+        $nf = count($fu);
+        while (count($out) < $limit && ($i < $nn || $j < $nf)) {
+            $aim = $share + ($rand() - 0.5) * 0.2;
+            if ($j >= $nf || ($i < $nn && $newSent < $aim * ($newSent + $fuSent + 1))) {
+                $out[] = $new[$i++];
+                $newSent++;
+            } else {
+                $out[] = $fu[$j++];
+                $fuSent++;
+            }
+        }
+        return $out;
+    }
+
     public static function sentToday(): int
     {
         return (int)Db::val("SELECT COUNT(*) FROM sms_messages WHERE direction = 'outbound' AND created_at >= ? AND status <> 'error'", [self::todayUtc()]);
@@ -442,10 +476,14 @@ final class Sms
         // the pause spreads the texts out: each run sends what fits before its deadline, best expected yield first
         $quota = min(500, $capLeft, $due);
         $y = SmsPlanner::storedYields();
-        // importance order (Sergio's rule): first texts to a newly published list (race with other buyers), then due
-        // follow-ups best yield first, then the other first texts
-        $threads = Db::all("SELECT t.* FROM sms_threads t LEFT JOIN properties p ON p.parcel_id = t.parcel_id
-                            WHERE t.state = 'active' AND t.next_at <= UTC_TIMESTAMP() ORDER BY " . self::sendOrderSql($y) . ", t.next_at, t.phone LIMIT " . (int)$quota);
+        // send mix (v1.21.3, Sergio's rule): first texts and follow-ups go out together all day, sms_new_share % first texts.
+        // First texts: fresh published list first, then best score. Follow-ups: most overdue first, then best yield.
+        $base = "SELECT t.* FROM sms_threads t LEFT JOIN properties p ON p.parcel_id = t.parcel_id
+                 WHERE t.state = 'active' AND t.next_at <= UTC_TIMESTAMP()";
+        $newQ = Db::all("$base AND t.step = 0 ORDER BY " . self::tierSql() . ", p.score DESC, t.next_at, t.phone LIMIT " . (int)$quota);
+        $fuQ = Db::all("$base AND t.step > 0 ORDER BY t.next_at, " . self::sendOrderSql($y) . ", t.phone LIMIT " . (int)$quota);
+        [$newSent, $fuSent] = self::sentTodaySplit();
+        $threads = self::mixOrder($newQ, $fuQ, $newSent, $fuSent, max(0, min(100, (int)self::setting('sms_new_share'))) / 100, $quota);
         $sent = $follow = $stopped = $failed = $failStreak = 0;
         $note = '';
         $pausedUntil = (int)(Db::setting('sms_fail_pause_until') ?: 0);
