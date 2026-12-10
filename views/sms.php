@@ -26,7 +26,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
       <dt>Delivered</dt><dd><?= number_format($stats['delivered_today']) ?> today<?= $stats['failed_today'] ? ' · <span class="status-error">' . number_format($stats['failed_today']) . ' failed</span>' : '' ?>
         <?php if ($stats['delivery_rate_2d'] !== null): ?> · <span class="<?= $stats['delivery_rate_2d'] < 85 ? 'status-error' : 'status-ok' ?>"><?= e((string)$stats['delivery_rate_2d']) ?>%</span> over 2 days (<?= number_format($stats['delivery_sample_2d']) ?> texts)<?php endif; ?></dd>
       <dt>Replies</dt><dd><b><?= number_format($stats['replies_today']) ?></b> today · <a href="/sms?f=unread"><?= number_format($stats['unread']) ?> unread</a>
-        · <?= number_format($stats['optouts_today']) ?> STOP · <?= number_format($stats['podio_today']) ?> sent to Podio</dd>
+        · <?= number_format($stats['optouts_today']) ?> STOP · <?= number_format($stats['podio_today']) ?> in Podio<?= $stats['pushed_today'] !== $stats['podio_today'] ? ' <span class="mute small">(' . number_format($stats['pushed_today']) . ' pushed from Leads)</span>' : '' ?></dd>
       <dt>Queue</dt><dd><?= number_format($stats['due_now']) ?> due now · <?= number_format($stats['queued']) ?> numbers in sequence (<?= number_format($stats['queued_first']) ?> waiting for their first text)</dd>
       <dt>Webhooks</dt><dd><?= number_format($stats['webhooks_24h']) ?> in 24 h<?= $stats['unverified_24h'] ? ' · <span class="status-error">' . number_format($stats['unverified_24h']) . ' with a bad signature (forwarded, not applied)</span>' : '' ?>
         <?= $stats['forward_waiting'] ? ' · <span class="status-error">' . number_format($stats['forward_waiting']) . ' waiting to be forwarded</span>' : '' ?></dd>
@@ -41,7 +41,7 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
     <?php if ($plan): $pd = json_decode((string)$plan['detail'], true) ?: []; $al = $pd['alloc'] ?? []; $yl = $pd['yields'] ?? []; ?>
     <dl class="kv">
       <dt>Goal</dt><dd><b><?= (int)$plan['goal'] ?></b> Podio leads · <b><?= number_format((float)$plan['expected'], 1) ?></b> expected from today's texts
-        (<?= number_format((float)$plan['expected_sent'], 1) ?> from texts already sent) · <?= number_format($stats['podio_today']) ?> in Podio so far</dd>
+        (<?= number_format((float)$plan['expected_sent'], 1) ?> from texts already sent) · <?= number_format($stats['podio_today']) ?> in Podio so far <span class="mute small">(read from Podio)</span></dd>
       <?php if ($plan['short_reason']): ?><dt>Short</dt><dd class="status-error"><?= e($plan['short_reason']) ?></dd><?php endif; ?>
       <?php if ($tfMisses > 0): ?><dt>Tracerfy</dt><dd><?= number_format($tfMisses) ?> DealMachine misses could be traced again · <a href="/tracerfy">approve on Tracerfy</a></dd><?php endif; ?>
       <?php $bud = \Leads\SmsPlanner::budget(); if ($bud !== null): $bl = max(0, (int)$bud['total'] - (int)$stats['sent_today']); ?>

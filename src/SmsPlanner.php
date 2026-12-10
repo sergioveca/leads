@@ -222,8 +222,34 @@ final class SmsPlanner
         return max(0.5, self::arrived(($midnight - ($start + $end) / 2) / 3600, $lags));
     }
 
-    /** Podio leads pushed today. */
+    /**
+     * Seller Leads in Home Detroit's Podio today (ours: our Podio login or our Lead Source, as on the weekly invoice
+     * report). Podio is read at most every 5 minutes; pushes from Leads since that read are added on top. Falls back to
+     * Leads' own pushes when Podio can't be read.
+     */
     public static function podioToday(): int
+    {
+        $day = Sms::now()->format('Y-m-d');
+        $c = json_decode((string)Db::setting('podio_today_cache'), true);
+        if (!is_array($c) || ($c['day'] ?? '') !== $day || time() - (int)($c['at'] ?? 0) > 300) {
+            if (!Podio::configured()) {
+                return self::pushedToday();
+            }
+            try {
+                $c = ['day' => $day, 'n' => count(LeadReport::fromRange($day, $day)), 'at' => time()];
+            } catch (\Throwable $e) {
+                $c = ['day' => $day, 'n' => null, 'at' => time()]; // retry in 5 minutes
+            }
+            Db::setSetting('podio_today_cache', (string)json_encode($c));
+        }
+        if (!isset($c['n'])) {
+            return self::pushedToday();
+        }
+        return (int)$c['n'] + (int)Db::val('SELECT COUNT(*) FROM podio_pushes WHERE created_at >= ?', [gmdate('Y-m-d H:i:s', (int)$c['at'])]);
+    }
+
+    /** Podio leads pushed from Leads today (the review page). */
+    public static function pushedToday(): int
     {
         return (int)Db::val('SELECT COUNT(*) FROM podio_pushes WHERE created_at >= ?', [Sms::todayUtc()]);
     }

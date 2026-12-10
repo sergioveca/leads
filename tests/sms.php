@@ -546,6 +546,11 @@ Db::run('DELETE FROM sms_messages');
 Db::run('DELETE FROM sms_webhooks');
 Db::run("DELETE FROM settings WHERE `key` LIKE 'sms\\_%'");
 Db::run('DELETE FROM audit_log');
+Db::setSetting('podio_today_cache', (string)json_encode(['day' => Sms::now()->format('Y-m-d'), 'n' => 11, 'at' => time() + 5]));
+check(\Leads\SmsPlanner::podioToday() === 11, 'Podio leads today: the count read from Podio (cached 5 min)');
+Db::setSetting('podio_today_cache', (string)json_encode(['day' => '2000-01-01', 'n' => 11, 'at' => time()]));
+check(\Leads\SmsPlanner::podioToday() === \Leads\SmsPlanner::pushedToday(), "Podio leads today: yesterday's read is not used");
+Db::run("DELETE FROM settings WHERE `key` = 'podio_today_cache'");
 check((int)Db::val("SELECT COUNT(*) FROM properties WHERE parcel_id LIKE 'S-%'") === 0, 'clean up');
 
 echo PHP_EOL . ($fails ? "$fails check(s) FAILED" : 'All SMS checks passed') . PHP_EOL;
