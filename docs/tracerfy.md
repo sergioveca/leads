@@ -6,7 +6,7 @@ traced **without a textable mobile**, and **only after an admin approves a job**
 ## Flow
 1. `/tracerfy` shows the DealMachine misses: Home Detroit leads the SMS would text (pool, New, individual owner,
    score/stack floors, never texted), traced by DealMachine, no textable mobile, never sent to Tracerfy.
-2. You approve a job: how many (best scores first) and the trace type. The page shows the most it can cost.
+2. You approve a job: how many (a newly published tax-foreclosure list first, e.g. Macomb 2027, since v1.21.5; then best scores) and the trace type. The page shows the most it can cost.
    - **Advanced** (2 credits = $0.04 per owner found): Tracerfy finds the owner from the property.
    - **Normal** (1 credit = $0.02): uses the county owner name and mailing address.
    - Approved jobs can be cancelled until the cron sends them.

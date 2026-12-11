@@ -132,7 +132,7 @@ final class Tracerfy
     }
 
     /**
-     * Approves a job: the best-scored $n candidates. Nothing is sent here; the cron sends it.
+     * Approves a job: the best-scored $n candidates, a newly published list first (e.g. Macomb 2027, as the SMS does). Nothing is sent here; the cron sends it.
      *
      * @return array{id:int, leads:int, max_cost:float}
      */
@@ -144,7 +144,7 @@ final class Tracerfy
         $n = max(1, min(self::MAX_JOB, $n));
         [$w, $p] = self::where();
         $rows = Db::all("SELECT p.parcel_id, p.address, p.municipality, p.county, p.zip, p.owner1, p.mail_address, p.mail_city, p.mail_state, p.mail_zip
-                         FROM properties p WHERE $w ORDER BY p.score DESC, p.parcel_id LIMIT $n", $p);
+                         FROM properties p WHERE $w ORDER BY CASE WHEN " . Sms::FRESH_LIST_SQL . " THEN 0 ELSE 1 END, p.score DESC, p.parcel_id LIMIT $n", $p);
         if (!$rows) {
             throw new \RuntimeException('No DealMachine misses left to trace.');
         }
