@@ -100,7 +100,7 @@ final class DealMachine
     /** @param string[] $numbers max 1000 */
     public function checkDnc(array $numbers): array
     {
-        return $this->call('POST', '/phones/dnc', ['phones' => array_map(static fn($n) => ['number' => $n], array_values($numbers))]);
+        return $this->call('POST', '/phones/dnc', ['phones' => array_map(static fn($n) => ['number' => (string)$n], array_values($numbers))]);
     }
 
     /** @param string[] $propertyIds dm_property_id values, max 1000 */

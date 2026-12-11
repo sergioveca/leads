@@ -482,6 +482,8 @@ final class Tracerfy
         if (!$numbers) {
             return '0 of 0';
         }
+        // numbers come from array keys, where PHP turns "3135551234" into an int: DealMachine wants strings (HTTP 400)
+        $numbers = array_map('strval', array_values($numbers));
         $ok = 0;
         try {
             $dm = self::$fake === null ? new DealMachine(SkipTrace::keyFor(null)[0]) : null;
