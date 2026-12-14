@@ -236,13 +236,13 @@ $wid = Sms::receive($fake, '', (string)time());
 check((int)Db::val('SELECT verified FROM sms_webhooks WHERE id = ?', [$wid]) === 0 && !Db::val("SELECT 1 FROM sms_messages WHERE phone = '3135559006'"), 'unsigned webhook stored but not applied');
 $other = $event('message.finalized', ['id' => 'from-the-other-app', 'to' => [['status' => 'delivery_failed']]], 'ev-5');
 [$ts, $sig] = $sign($other);
-Sms::receive($other, $sig, $ts);
+$wOther = Sms::receive($other, $sig, $ts);
 check(true, 'status of a text sent by the other SMS app is ignored');
 
 // forwarding
 Env::set('TELNYX_FORWARD_URL', 'http://127.0.0.1:9/webhooks/telnyx');
-$st = Sms::forward($wid, 3);
-check($st === 0 && (int)Db::val('SELECT forward_tries FROM sms_webhooks WHERE id = ?', [$wid]) === 1, 'forward to an unreachable app: recorded as failed, kept for retry');
+$st = Sms::forward($wOther, 3); // a status event (a seller reply on Leads' number now stays in Leads)
+check($st === 0 && (int)Db::val('SELECT forward_tries FROM sms_webhooks WHERE id = ?', [$wOther]) === 1, 'forward to an unreachable app: recorded as failed, kept for retry');
 check(str_starts_with(Sms::retryForwards(microtime(true) + 10), 'forwarded 0 of'), 'retry pass runs');
 Env::set('TELNYX_FORWARD_URL', '');
 
