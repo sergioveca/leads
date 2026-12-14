@@ -11,7 +11,8 @@ namespace Leads;
  * - The cron sends what is due (dispatch), paced over the sending window (weekdays 9-5 Detroit time by default,
  *   every setting is on the SMS page) and capped per day.
  * - Telnyx webhooks land on /telnyx/webhook; every event is also forwarded unchanged to the current SMS app
- *   (TELNYX_FORWARD_URL), which keeps posting the Slack cards. Failed forwards are retried by the cron.
+ *   (TELNYX_FORWARD_URL), except seller replies Leads owns (ownsReply: Leads texted them, or they came in on Leads'
+ *   own number), whose Slack card Leads posts itself. Failed forwards are retried by the cron.
  * - The planner (SmsPlanner) decides every sending day how to reach sms_target_leads Podio leads: free follow-ups and
  *   already-traced leads first, new skip traces within the credits budget, and a faster pause when needed.
  */
@@ -688,8 +689,9 @@ final class Sms
                 Db::run("INSERT INTO lead_events (parcel_id, kind, body, created_at) VALUES (?, 'note', ?, UTC_TIMESTAMP())",
                     [$t['parcel_id'], mb_substr('Text from ' . sprintf('(%s) %s-%s', substr($phone, 0, 3), substr($phone, 3, 3), substr($phone, 6)) . ': ' . $text, 0, 5000)]);
             }
-            if (!in_array($word, self::STOP_WORDS, true) && self::textedByLeads($phone)) {
-                // one Slack card per reply: Leads' card for numbers Leads texted (the SMS app's card for its own CSV numbers)
+            if (!in_array($word, self::STOP_WORDS, true) && self::ownsReply($phone, (string)($p['to'][0]['phone_number'] ?? ''))) {
+                // one Slack card per reply, always Leads' format: numbers Leads texted, and since v1.21.7 every reply that
+                // arrives on Leads' own sending number (sellers from older SMS-app campaigns too)
                 self::replyCard($phone, $text, $t ?: []);
             }
             return;
@@ -763,7 +765,31 @@ final class Sms
         return (bool)Db::val("SELECT 1 FROM sms_messages WHERE phone = ? AND direction = 'outbound' LIMIT 1", [$phone10]);
     }
 
-    /** An inbound text (not STOP/START) from a number Leads texted: not forwarded, so the SMS app posts no duplicate card. */
+    /** True when the number is one of Leads' own sending numbers (TELNYX_FROM_NUMBER, comma separated). */
+    public static function leadsNumber(string $number): bool
+    {
+        $n = Telnyx::phone10($number);
+        if (strlen($n) !== 10) {
+            return false;
+        }
+        foreach (explode(',', (string)Env::get('TELNYX_FROM_NUMBER', '')) as $mine) {
+            if (Telnyx::phone10(trim($mine)) === $n) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Leads posts the Slack card for this reply: Leads texted the seller, or the reply came in on Leads' own number
+     * (Home Detroit's line: sellers from older SMS-app campaigns get the same card, not the SMS app's older one).
+     */
+    public static function ownsReply(string $phone10, string $to): bool
+    {
+        return self::textedByLeads($phone10) || self::leadsNumber($to);
+    }
+
+    /** An inbound text (not STOP/START) Leads owns (ownsReply): not forwarded, so the SMS app posts no second card. */
     public static function keepFromSmsApp(string $raw): bool
     {
         $d = json_decode($raw, true)['data'] ?? [];
@@ -772,7 +798,8 @@ final class Sms
         }
         $phone = Telnyx::phone10((string)($d['payload']['from']['phone_number'] ?? ''));
         $word = strtoupper(trim((string)preg_replace('/[^A-Za-z ]/', '', (string)($d['payload']['text'] ?? ''))));
-        return strlen($phone) === 10 && !in_array($word, array_merge(self::STOP_WORDS, self::START_WORDS), true) && self::textedByLeads($phone);
+        return strlen($phone) === 10 && !in_array($word, array_merge(self::STOP_WORDS, self::START_WORDS), true)
+            && self::ownsReply($phone, (string)($d['payload']['to'][0]['phone_number'] ?? ''));
     }
 
     /** Cron: retries forwards that failed (or never ran) in the last 24 hours, up to 10 tries each. */

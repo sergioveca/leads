@@ -31,14 +31,16 @@ final class Slack
     }
 
     /** Calls a Slack Web API method with the bot token; returns Slack's JSON (ok=false on any failure). */
-    public static function api(string $method, array $body): array
+    public static function api(string $method, array $body, bool $form = false): array
     {
         if (self::$fake) {
             return (self::$fake)($method, $body);
         }
         try {
+            // read methods (conversations.history) take form fields, not a JSON body
             $r = Http::request('POST', 'https://slack.com/api/' . $method,
-                ['Content-Type: application/json; charset=utf-8', 'Authorization: Bearer ' . self::token()], (string)json_encode($body, JSON_UNESCAPED_SLASHES), 10);
+                [$form ? 'Content-Type: application/x-www-form-urlencoded' : 'Content-Type: application/json; charset=utf-8', 'Authorization: Bearer ' . self::token()],
+                $form ? http_build_query($body) : (string)json_encode($body, JSON_UNESCAPED_SLASHES), 10);
             return json_decode($r['body'], true) ?: ['ok' => false, 'error' => 'HTTP ' . $r['status']];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => $e->getMessage()];
@@ -57,6 +59,41 @@ final class Slack
             Log::error('slack chat.update: ' . ($r['error'] ?? '?'));
         }
         return !empty($r['ok']);
+    }
+
+    /**
+     * Deletes other seller cards for this phone posted in the channel in the last $hours (e.g. the SMS app's older
+     * card), keeping $keepTs. Only bot messages that look like a seller card and name the number are touched; Slack
+     * lets a bot delete only its own messages, so anything else is reported, not removed.
+     *
+     * @return array{deleted: string[], failed: string[], error?: string}
+     */
+    public static function removeOtherCards(string $phone10, string $keepTs, int $hours = 48): array
+    {
+        $out = ['deleted' => [], 'failed' => []];
+        if (!self::canThread() || strlen($phone10) !== 10) {
+            return $out + ['error' => 'no Slack bot token / channel'];
+        }
+        $channel = (string)(Db::setting('slack_channel_id') ?: self::channel());
+        $h = self::api('conversations.history', ['channel' => $channel, 'oldest' => (string)(time() - $hours * 3600), 'limit' => 200], true);
+        if (empty($h['ok'])) {
+            return $out + ['error' => 'conversations.history: ' . ($h['error'] ?? '?')];
+        }
+        $pat = '/' . substr($phone10, 0, 3) . '\D{0,3}' . substr($phone10, 3, 3) . '\D{0,3}' . substr($phone10, 6) . '/';
+        foreach ($h['messages'] ?? [] as $m) {
+            $ts = (string)($m['ts'] ?? '');
+            $all = (string)json_encode([$m['text'] ?? '', $m['blocks'] ?? []], JSON_UNESCAPED_SLASHES);
+            if ($ts === '' || $ts === $keepTs || empty($m['bot_id']) || !str_contains($all, 'LEAD CONVERSATION') || !preg_match($pat, $all)) {
+                continue;
+            }
+            $r = self::api('chat.delete', ['channel' => $channel, 'ts' => $ts]);
+            if (!empty($r['ok'])) {
+                $out['deleted'][] = $ts;
+            } else {
+                $out['failed'][] = $ts . ' (' . ($r['error'] ?? '?') . ')';
+            }
+        }
+        return $out;
     }
 
     /**

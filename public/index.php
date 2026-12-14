@@ -89,7 +89,7 @@ if ($path === '/cron') {
 }
 
 // Telnyx webhooks (Home Detroit messaging profile): stored, applied when the ed25519 signature checks out, and
-// forwarded unchanged to the current SMS app (TELNYX_FORWARD_URL), which still posts the Slack cards.
+// forwarded unchanged to the current SMS app (TELNYX_FORWARD_URL), except seller replies Leads owns (Sms::ownsReply).
 if ($path === '/telnyx/webhook') {
     if ($method !== 'POST') {
         http_response_code(405);
@@ -1018,6 +1018,11 @@ switch (true) {
             exit;
         }
         $card = empty($_POST['note_only']) ? Sms::replyCard($phone, (string)$in['body'], (array)Db::one('SELECT * FROM sms_threads WHERE phone = ?', [$phone])) : null;
+        // replace=1: also delete other cards for this number (e.g. the SMS app's older format), keeping Leads' card
+        $removed = null;
+        if ($card !== null && !empty($_POST['replace'])) {
+            $removed = \Leads\Slack::removeOtherCards($phone, (string)Db::val('SELECT slack_ts FROM sms_threads WHERE phone = ?', [$phone]));
+        }
         // already in Podio: the "In Podio" note goes into the (new) card's thread
         $push = Db::one('SELECT seller_url FROM podio_pushes WHERE phone = ? ORDER BY id DESC LIMIT 1', [$phone]);
         $note = false;
@@ -1025,7 +1030,7 @@ switch (true) {
             $props = \Leads\PodioSeller::properties($phone);
             $note = \Leads\PodioSeller::slackNote($phone, (string)$push['seller_url'], trim((string)($props[0]['full_name'] ?? '')));
         }
-        echo json_encode(['posted' => $card !== null, 'has_property' => str_contains((string)json_encode($card), 'Property:*'), 'in_podio' => (bool)$push, 'note_posted' => $note]);
+        echo json_encode(['posted' => $card !== null, 'has_property' => str_contains((string)json_encode($card), 'Property:*'), 'in_podio' => (bool)$push, 'note_posted' => $note, 'removed' => $removed]);
         exit;
 
     case $path === '/admin/health.json':

@@ -163,7 +163,9 @@ $card = Sms::replyCard('3135559001', '$250,000', (array)Db::one("SELECT * FROM s
 $cardJson = (string)json_encode($card);
 check(stripos($cardJson, 'main') !== false && str_contains($cardJson, 'New Podio Seller') && str_contains($cardJson, 'Open lead') && str_contains($cardJson, '250,000'),
     'reply card: names the property, quotes the reply, has the Podio / lead buttons: ' . mb_substr($cardJson, 0, 300));
-$rx = static fn(string $from, string $text): string => (string)json_encode(['data' => ['event_type' => 'message.received', 'payload' => ['text' => $text, 'from' => ['phone_number' => "+1$from"]]]]);check(!Sms::keepFromSmsApp($rx('3135550000', 'Yes')) && !Sms::keepFromSmsApp($rx('3135559001', 'STOP')) && Sms::keepFromSmsApp($rx('3135559001', 'Yes')) === Sms::textedByLeads('3135559001'),    'one Slack card: replies to Leads texts stay in Leads, SMS-app numbers and STOP still forwarded');
+$rx = static fn(string $from, string $text, string $to = '+19995550000'): string => (string)json_encode(['data' => ['event_type' => 'message.received', 'payload' => ['text' => $text, 'from' => ['phone_number' => "+1$from"], 'to' => [['phone_number' => $to]]]]]);
+check(Sms::keepFromSmsApp($rx('3135550000', 'Yes', '+13135145008')) && !Sms::keepFromSmsApp($rx('3135550000', 'STOP', '+13135145008')) && Sms::ownsReply('3135550000', '+1 (313) 514-5008'),
+    'a reply on Leads\' own number (older SMS-app campaign seller) gets Leads\' card, not forwarded; STOP still forwarded');check(!Sms::keepFromSmsApp($rx('3135550000', 'Yes')) && !Sms::keepFromSmsApp($rx('3135559001', 'STOP')) && Sms::keepFromSmsApp($rx('3135559001', 'Yes')) === Sms::textedByLeads('3135559001'),    'one Slack card: replies to Leads texts stay in Leads, SMS-app numbers and STOP still forwarded');
 // Slack bot token: the card's message id is kept, notes go into its thread (fake Slack API)
 $slackCalls = [];
 \Leads\Slack::$fake = static function (string $m, array $b) use (&$slackCalls): array { $slackCalls[] = [$m, $b]; return ['ok' => true, 'ts' => '1700000000.000' . count($slackCalls)]; };
@@ -178,6 +180,21 @@ Sms::replyCard('3135559001', 'How much?', (array)Db::one("SELECT * FROM sms_thre
 $lastCall = end($slackCalls);
 check(count($slackCalls) === $before + 1 && $lastCall[0] === 'chat.update' && $lastCall[1]['ts'] === $tsKept,
     'second reply from the same seller edits the original card (chat.update), no new card');
+// replace: the SMS app's older card for the same number is deleted, Leads' card and other sellers' cards stay
+$slackCalls = [];
+\Leads\Slack::$fake = static function (string $m, array $b) use (&$slackCalls): array {
+    $slackCalls[] = [$m, $b];
+    return $m === 'conversations.history' ? ['ok' => true, 'messages' => [
+        ['ts' => '1.1', 'bot_id' => 'B1', 'text' => '', 'blocks' => [['text' => ['text' => "*LEAD CONVERSATION - Home Detroit*\n*Phone:* +1 313 555 9001\n*Latest reply:*"]]]],
+        ['ts' => $GLOBALS['tsKeepX'], 'bot_id' => 'B1', 'text' => 'LEAD CONVERSATION (313) 555-9001'],
+        ['ts' => '1.3', 'bot_id' => 'B1', 'text' => 'LEAD CONVERSATION +1 313 555 7777'],
+        ['ts' => '1.4', 'text' => 'Tom: LEAD CONVERSATION 3135559001'],
+    ]] : ['ok' => true];
+};
+$GLOBALS['tsKeepX'] = $tsKept;
+$rm = \Leads\Slack::removeOtherCards('3135559001', $tsKept);
+check($rm['deleted'] === ['1.1'] && $rm['failed'] === [] && count(array_filter($slackCalls, fn($c) => $c[0] === 'chat.delete')) === 1,
+    'replace card: only the other bot card for this number is deleted (not Leads\' card, other sellers or people): ' . json_encode($rm));
 putenv('SLACK_BOT_TOKEN'); putenv('SLACK_CHANNEL'); \Leads\Slack::$fake = null;
 check(\Leads\Slack::post(['text' => 'x'], '123.4') === null, 'no bot token: a thread note is never posted as a loose message');
 $eod = SmsPlanner::eodText(Sms::now()->format('Y-m-d'));

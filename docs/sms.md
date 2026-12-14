@@ -21,8 +21,13 @@ migration `011_sms.sql`, page `/sms` (admin), tests `tests/sms.php`.
 **Cutover:** in the Telnyx portal, Messaging › HomeDetroit_ACQ › Inbound webhook URL =
 `https://leads.4-return.com/telnyx/webhook`. Leads stores each event, applies it if the ed25519 signature checks out,
 answers 200 and forwards it to the SMS app (failed forwards are retried by the cron for 24 h, 10 tries). The SMS app
-keeps posting the Slack cards and its own campaigns keep working. Later, when Leads posts the Slack cards itself, clear
-`TELNYX_FORWARD_URL`.
+keeps its own campaigns working.
+
+**One card format (v1.21.7):** seller replies Leads owns are not forwarded: numbers Leads texted, and every reply
+that arrives on Leads' own sending number (`TELNYX_FROM_NUMBER`, Home Detroit's line), sellers from older SMS-app
+campaigns included. Leads posts the LEAD CONVERSATION card for them; the SMS app no longer posts its older card
+(Latest reply + STOP RON). STOP/START are still forwarded. `POST /admin/reply-card.json` with `phone` and `replace=1`
+re-posts Leads' card and deletes other bot seller cards for that number from the last 48 h (`Slack::removeOtherCards`).
 
 ## How a number is texted
 
