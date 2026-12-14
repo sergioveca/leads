@@ -4,6 +4,7 @@
 # more than one tick per 4 minutes), then starts its own next run (workflow_dispatch is allowed from GITHUB_TOKEN).
 # The hourly schedule only revives the chain if it ever breaks: with the concurrency group, a run that finds the
 # chain alive waits as "pending" and is replaced by the chain's own next run. Free on a public repository.
+# Each round also POSTs deals.4-return.com/cron/tick (the dispo app; its own scheduled workflow never fired).
 name: Jobs tick
 
 on:
@@ -35,6 +36,9 @@ jobs:
             if [ "$code" != "200" ] && [ "$code" != "429" ]; then
               echo "::warning::Leads jobs tick got HTTP $code"
             fi
+            # Same loop also ticks the dispo app (deals.4-return.com, private repo: a loop there would cost Actions minutes).
+            dcode=$(curl -s -o deals.json -w '%{http_code}' -m 70 -X POST -d '' -A 'curl/8.5.0' https://deals.4-return.com/cron/tick || echo 000)
+            echo "$(date -u +%H:%M) deals HTTP $dcode: $(head -c 300 deals.json 2>/dev/null)"
             sleep 270
           done
       - name: Start the next run
