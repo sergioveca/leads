@@ -544,6 +544,37 @@ check($j['status'] === 'done' && (int)$j['matched'] === 1 && (int)$j['mobiles'] 
 check(in_array('S-T1.', array_column(\Leads\SmsPlanner::tracedLeads(), 'parcel_id'), true), 'tracerfy: the new mobile goes to the planner as an already-traced lead');
 check(Tracerfy::candidates() === Tracerfy::candidates() && !in_array('S-T2.', array_column(Db::all('SELECT p.parcel_id FROM properties p WHERE ' . Tracerfy::where()[0], Tracerfy::where()[1]), 'parcel_id'), true),
     'tracerfy: a lead is never sent to Tracerfy twice');
+// Claude access: a spending key approves traces only for the exact quoted cost and under the daily cap
+foreach (['S-T4.' => '940 TRACER ST', 'S-T5.' => '950 TRACER ST'] as $pid => $street) {
+    Db::run("INSERT INTO properties (parcel_id, workspace_id, county, municipality, address, zip, owner1, is_entity, score, needs_score, status, traced_at, dm_matched, first_seen_at, updated_at)
+             VALUES (?, 1, 'WAYNE', 'DEARBORN', ?, '48126', 'OWNER, TIA', 0, 95, 0, 'new', ?, 0, ?, ?)", [$pid, $street, $now, $now, $now]);
+}
+\Leads\Api::authenticate('Bearer ' . \Leads\Api::createToken('CI spend', (int)Db::val('SELECT id FROM users ORDER BY id LIMIT 1'), true));
+Db::setSetting('api_spend_daily_cap', '0.15');
+$q2 = \Leads\Api::call('tracerfy_quote', ['leads' => 2, 'type' => 'normal']);
+$q1 = \Leads\Api::call('tracerfy_quote', ['leads' => 1, 'type' => 'normal']);
+$refused = static function (array $args): string {
+    try {
+        \Leads\Api::call('tracerfy_approve', $args);
+        return '';
+    } catch (\InvalidArgumentException $e) {
+        return $e->getMessage();
+    }
+};
+check($q2['leads'] === 2 && abs($q2['max_cost'] - 0.24) < 0.001 && !$q2['fits_cap'] && str_contains($refused(['leads' => 2, 'type' => 'normal', 'max_cost' => 0.24]), 'daily Claude spending cap'),
+    'claude: a trace over the daily cap is refused: ' . json_encode($q2));
+check(str_contains($refused(['leads' => 1, 'type' => 'normal', 'max_cost' => 0.05]), 'must match the current quote'), 'claude: max_cost below the quote is refused');
+$ok1 = \Leads\Api::call('tracerfy_approve', ['leads' => 1, 'type' => 'normal', 'max_cost' => $q1['max_cost']]);
+check($ok1['leads'] === 1 && abs(\Leads\Api::spentToday() - 0.12) < 0.001 && (int)Db::val('SELECT api_token_id FROM tracerfy_jobs WHERE id = ?', [$ok1['job_id']]) > 0
+    && $tfCalls === array_values($tfCalls) && (string)Db::val('SELECT status FROM tracerfy_jobs WHERE id = ?', [$ok1['job_id']]) === 'approved',
+    'claude: a trace within the cap is approved (sent by the cron later) and counts toward today');
+check(str_contains($refused(['leads' => 1, 'type' => 'normal', 'max_cost' => 0.12]), 'daily Claude spending cap'), 'claude: the cap adds up over the day');
+\Leads\Api::call('tracerfy_cancel', ['job_id' => $ok1['job_id']]);
+check(\Leads\Api::spentToday() < 0.001, 'claude: a cancelled job frees the cap');
+Db::run("DELETE FROM settings WHERE `key` = 'api_spend_daily_cap'");
+Db::run('DELETE FROM api_tokens');
+\Leads\Api::actAs(null);
+unset($_SESSION['uid']);
 Db::run('DELETE FROM tracerfy_jobs');
 Tracerfy::$fake = null;
 

@@ -153,5 +153,20 @@ page "/reports?period=last_month" "Weekly lead reports"
 page "/reports/leads?week=2026-12-07" "Seller Leads Detail"
 page /tracerfy "Skiptrace"
 
+# Claude access: no key = 401; a key made on /admin works for the JSON API and the MCP endpoint
+NK=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{}' "$BASE/mcp")
+if [ "$NK" = '401' ]; then echo "ok   POST /mcp without a key: 401"; else echo "FAIL /mcp without a key: $NK"; fails=$((fails+1)); fi
+TOKEN=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/admin" | csrf)
+curl -sS -b "$JAR" -c "$JAR" -o /dev/null --data-urlencode "_csrf=$TOKEN" --data-urlencode "name=CI http" "$BASE/admin/api-key"
+KEY=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/admin" | grep -o 'lk_[0-9a-f]\{48\}' | head -1)
+page /admin "Claude access"
+API=$(curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' --data '{"min_score":0,"limit":2,"view":"all","status":"any"}' "$BASE/api/v1/search_leads")
+if grep -q '"ok":true' <<<"$API" && grep -q '"parcel_id"' <<<"$API"; then echo "ok   POST /api/v1/search_leads"; else echo "FAIL /api/v1/search_leads: $(cut -c1-300 <<<"$API")"; fails=$((fails+1)); fi
+MCP=$(curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dashboard","arguments":{}}}' "$BASE/mcp")
+if grep -q '"isError":false' <<<"$MCP" && grep -q '"top_leads"' <<<"$MCP"; then echo "ok   POST /mcp tools/call dashboard"; else echo "FAIL /mcp tools/call: $(cut -c1-300 <<<"$MCP")"; fails=$((fails+1)); fi
+NT=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$BASE/mcp")
+if [ "$NT" = '202' ]; then echo "ok   MCP notification: 202"; else echo "FAIL MCP notification: $NT"; fails=$((fails+1)); fi
+
 rm -f "$JAR" "$JAR.csv"
 [ $fails -eq 0 ] && echo "All HTTP checks passed" || { echo "$fails HTTP check(s) FAILED"; exit 1; }

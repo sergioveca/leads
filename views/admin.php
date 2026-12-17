@@ -88,6 +88,33 @@
   </form>
 </div>
 
+<div class="card" id="claude">
+  <h2 style="margin-top:0">Claude access</h2>
+  <p class="small">Lets Claude work in Leads without signing in: read leads, lists, SMS pace, jobs and Tracerfy, change lead status and notes, and (only with a key that can spend) approve Tracerfy traces up to the daily cap.
+    Texting sellers, deleting, Podio and these admin settings are not offered. Every change goes to the activity log. <a href="https://github.com/sergioveca/leads/blob/main/docs/claude.md">How to connect</a></p>
+  <?php if (!empty($newApiKey)): ?>
+  <div class="flash ok"><b>New access key (shown once, copy it now):</b><br><code style="user-select:all;word-break:break-all"><?= e($newApiKey) ?></code>
+    <div class="small">MCP server: <code><?= e($baseUrl) ?>/mcp</code> · JSON API: <code><?= e($baseUrl) ?>/api/v1/&lt;tool&gt;</code> · header <code>Authorization: Bearer &lt;key&gt;</code></div></div>
+  <?php endif; ?>
+  <table>
+    <tr><th>Name</th><th>Key</th><th>Can spend</th><th>Made</th><th>Last used</th><th></th></tr>
+    <?php foreach ($apiKeys ?? [] as $k): ?>
+    <tr<?= $k['revoked_at'] ? ' class="mute"' : '' ?>><td><?= e($k['name']) ?></td><td><code><?= e($k['prefix']) ?>…</code></td><td><?= $k['can_spend'] ? '<span class="chip">Yes, up to the cap</span>' : 'No' ?></td>
+      <td class="small"><?= e(when($k['created_at'], 'M j, Y')) ?> <span class="mute"><?= e($k['email'] ?? '') ?></span></td><td class="small"><?= e($k['last_used_at'] ? when($k['last_used_at'], 'M j g:i a') : '—') ?></td>
+      <td><?php if ($k['revoked_at']): ?><span class="small">Revoked <?= e(when($k['revoked_at'], 'M j')) ?></span><?php else: ?>
+        <form method="post" action="/admin/api-key/revoke"><?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$k['id'] ?>"><button class="link small">Revoke</button></form><?php endif; ?></td></tr>
+    <?php endforeach; ?>
+  </table>
+  <form method="post" action="/admin/api-key" class="filters" style="margin-top:10px"><?= csrf_field() ?>
+    <label>Name<input type="text" name="name" placeholder="Claude project" required></label>
+    <label style="flex-direction:row;gap:4px;align-items:center"><input type="checkbox" name="can_spend" value="1"> Can approve Tracerfy traces</label>
+    <button class="secondary">Make access key</button></form>
+  <form method="post" action="/admin/api-cap" class="filters" style="margin-top:6px"><?= csrf_field() ?>
+    <label>Claude daily spending cap ($)<input type="number" name="cap" step="0.01" min="0" value="<?= e((string)\Leads\Db::setting('api_spend_daily_cap', '25')) ?>" style="width:100px"></label>
+    <span class="small mute">Today: $<?= number_format(\Leads\Api::spentToday(), 2) ?> approved by Claude (at most-cost of its Tracerfy jobs)</span>
+    <button class="secondary">Save cap</button></form>
+</div>
+
 <div class="card">
   <h2 style="margin-top:0">Clients &amp; DealMachine keys</h2>
   <p class="small">Home Detroit Podio: <?= \Leads\Podio::configured() ? 'connected' : 'not connected (PODIO_* in .env)' ?> · <a href="/podio/check">check fields</a></p>

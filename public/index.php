@@ -182,6 +182,74 @@ if ($path === '/sms/worker') {
     exit;
 }
 
+// Claude access (docs/claude.md): JSON API POST /api/v1/<tool> and MCP server POST /mcp, both with an access key
+// made on /admin (Authorization: Bearer lk_…). No session, no CSRF: the key is the credential.
+if ($path === '/mcp' || $path === '/api/v1' || str_starts_with($path, '/api/v1/')) {
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    $json = static fn($v) => json_encode($v, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    if (\Leads\Api::authenticate($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? null, $_SERVER['HTTP_X_API_KEY'] ?? null) === null) {
+        http_response_code(401);
+        header('WWW-Authenticate: Bearer realm="leads"');
+        echo $json(['error' => 'Missing or invalid access key. Make one on /admin › Claude access.']);
+        exit;
+    }
+    @set_time_limit(55);
+    $raw = (string)file_get_contents('php://input');
+    if (strlen($raw) > 256 * 1024) {
+        http_response_code(413);
+        exit;
+    }
+    if ($path === '/mcp') {
+        if ($method !== 'POST') {
+            http_response_code(405); // no server-sent stream: every answer comes back on the POST
+            header('Allow: POST');
+            exit;
+        }
+        $in = json_decode($raw, true);
+        if (!is_array($in)) {
+            http_response_code(400);
+            echo $json(['jsonrpc' => '2.0', 'id' => null, 'error' => ['code' => -32700, 'message' => 'Parse error']]);
+            exit;
+        }
+        $batch = array_is_list($in) && $in !== [];
+        $out = array_values(array_filter(array_map(static fn($m) => is_array($m) ? \Leads\Api::mcp($m) : null, $batch ? $in : [$in])));
+        if (!$out) {
+            http_response_code(202); // only notifications
+            exit;
+        }
+        echo $json($batch ? $out : $out[0]);
+        exit;
+    }
+    $tool = trim(substr($path, strlen('/api/v1')), '/');
+    if ($tool === '' || $tool === 'tools') {
+        $list = [];
+        foreach (\Leads\Api::tools() as $name => [$kind, $desc, $schema]) {
+            $list[] = ['name' => $name, 'kind' => $kind, 'description' => $desc, 'input' => $schema];
+        }
+        echo $json(['version' => LEADS_VERSION, 'tools' => $list]);
+        exit;
+    }
+    if ($method !== 'POST') {
+        echo $json(['ok' => false, 'error' => 'Use POST with a JSON body of arguments.']);
+        exit;
+    }
+    $args = $raw === '' ? [] : json_decode($raw, true);
+    try {
+        if (!is_array($args)) {
+            throw new \InvalidArgumentException('The body must be a JSON object of arguments.');
+        }
+        echo $json(['ok' => true, 'result' => \Leads\Api::call($tool, $args)]);
+    } catch (\InvalidArgumentException $e) {
+        // 200 on purpose: IIS swaps the body of 4xx/5xx answers for its own error page
+        echo $json(['ok' => false, 'error' => $e->getMessage()]);
+    } catch (\Throwable $e) {
+        \Leads\Log::error("api $tool: " . $e->getMessage());
+        echo $json(['ok' => false, 'error' => 'Failed: ' . mb_substr($e->getMessage(), 0, 300)]);
+    }
+    exit;
+}
+
 // ---------------------------------------------------------------- web app
 Auth::start();
 
@@ -943,7 +1011,10 @@ switch (true) {
         $jobs = Db::all('SELECT * FROM job_state ORDER BY job');
         $audit = Db::all('SELECT a.*, u.email FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 30');
         $optouts = Db::all('SELECT * FROM opt_outs ORDER BY id DESC LIMIT 50');
-        View::render('admin', compact('users', 'clients', 'settings', 'jobs', 'audit', 'optouts'), 'Admin');
+        $apiKeys = \Leads\Api::tokens();
+        $newApiKey = $_SESSION['new_api_key'] ?? null;
+        unset($_SESSION['new_api_key']);
+        View::render('admin', compact('users', 'clients', 'settings', 'jobs', 'audit', 'optouts', 'apiKeys', 'newApiKey', 'baseUrl'), 'Admin');
         break;
 
     case $path === '/admin/user' && $method === 'POST':
@@ -1006,6 +1077,28 @@ switch (true) {
         Auth::audit('settings_saved', json_encode($_POST['trace_min_score'] ?? null));
         View::flash('Settings saved.' . $slackMsg);
         View::redirect('/admin');
+
+    // Claude access keys (docs/claude.md): the key is shown once, only its hash is kept
+    case $path === '/admin/api-key' && $method === 'POST':
+        Auth::require(true);
+        $key = \Leads\Api::createToken((string)($_POST['name'] ?? ''), (int)$user['id'], !empty($_POST['can_spend']));
+        Auth::audit('api_key_created', mb_substr(trim((string)($_POST['name'] ?? '')), 0, 80) . (!empty($_POST['can_spend']) ? ' (can spend)' : ''));
+        $_SESSION['new_api_key'] = $key;
+        View::redirect('/admin#claude');
+
+    case $path === '/admin/api-key/revoke' && $method === 'POST':
+        Auth::require(true);
+        \Leads\Api::revokeToken((int)($_POST['id'] ?? 0));
+        Auth::audit('api_key_revoked', (string)(int)($_POST['id'] ?? 0));
+        View::flash('Access key revoked: it stops working at once.');
+        View::redirect('/admin#claude');
+
+    case $path === '/admin/api-cap' && $method === 'POST':
+        Auth::require(true);
+        Db::setSetting('api_spend_daily_cap', (string)round(max(0, min(1000, (float)($_POST['cap'] ?? 25))), 2));
+        Auth::audit('api_cap_saved', (string)Db::setting('api_spend_daily_cap'));
+        View::flash('Claude daily spending cap saved.');
+        View::redirect('/admin#claude');
 
     case $path === '/admin/reply-card.json' && $method === 'POST':
         // re-posts the Slack reply card (property + owner) for a number's latest reply
