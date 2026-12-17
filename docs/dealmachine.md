@@ -47,3 +47,23 @@ Contact (`contacts[]`): `dm_person_id`, `first_name`, `last_name`, `full_name`, 
 Batch totals: `totals{submitted, matched, unmatched}`, `credits{used, properties, people, deduplicated, licensed}`.
 
 DNC check result: `{input{number}, matched, do_not_call, phone_type, carrier}`.
+
+## Retry of DealMachine's misses before Tracerfy (v1.23.0, `src/DmRetry.php`)
+
+Every lead `/tracerfy` would offer (traced, no textable mobile) first gets **one** more DealMachine try, from the cron
+step `dm_retry` (every run, up to 100 leads, 20 name searches):
+
+1. **Property never found** (`dm_matched = 0`): the county address is cleaned (`DmRetry::cleanStreet`: unit split off,
+   house-number ranges `1234-36` → `1234`, leading zeros, punctuation; ZIP from the mailing address when the owner lives
+   there) and sent as structured fields to `POST /v1/enrichment/address` with `anchor: "people"`, `require_phone: true`:
+   misses and owners without a phone cost nothing, no property credit, 1 people credit per owner with a phone.
+2. **Still no textable mobile**: `POST /v1/enrichment/name` with the county owner name (`Tracerfy::splitName`) in the
+   owner's mailing ZIP, `per_page` 5. Each person returned costs 1 people credit (repeats in the billing cycle are free),
+   so a person is kept **only** when DealMachine's residence for them is the owner's mailing address or the house (same
+   house number and street), never a namesake. Stored as `contact_type = 'owner_by_name'`; phones keep DealMachine's DNC flag.
+
+`properties.dm_retry_at` / `dm_retry_found` (migration 029) mark the try. Credits go to `skiptrace_runs`
+(`trigger_type = 'dm_retry'`, so the plan totals and the SMS budget see them), capped by setting `dm_retry_daily_credits`
+(300). Setting `dm_retry_on = 0` turns it off (Tracerfy then offers misses right away). `/tracerfy` and the API tool
+`dm_retry_status` show waiting / retried / found / credits. Not used: `/v1/addresses/validate` (charges property
+credits) and `owners_and_family` (texting relatives is a compliance call).

@@ -431,50 +431,63 @@ final class SkipTrace
         );
         self::saveMarket($pid, $r);
         foreach ($r['contacts'] ?? [] as $c) {
-            $res = $c['residence'] ?? [];
+            self::storeContact($pid, $c, $now);
+        }
+    }
+
+    /** A property DealMachine found on the retry (DmRetry: people anchor, so only owners and address come back). */
+    public static function storeRetry(string $pid, array $r, ?int $clientId): void
+    {
+        self::store($pid, $r, $clientId);
+    }
+
+    /** One DealMachine person with phones and emails on a lead (from a property's contacts or a name search). */
+    public static function storeContact(string $pid, array $c, string $now): void
+    {
+        $dec = static fn($v, float $max) => ($v === null || $v === '' || !is_numeric($v)) ? null : round(max(-$max, min($max, (float)$v)), 2);
+        $res = $c['residence'] ?? [];
+        Db::run(
+            'INSERT INTO contacts (parcel_id, dm_person_id, full_name, first_name, last_name, contact_type, is_resident, res_address, res_city, res_state, res_zip, created_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+             ON DUPLICATE KEY UPDATE full_name = VALUES(full_name), first_name = VALUES(first_name), last_name = VALUES(last_name), contact_type = VALUES(contact_type),
+             is_resident = VALUES(is_resident), res_address = VALUES(res_address), res_city = VALUES(res_city), res_state = VALUES(res_state), res_zip = VALUES(res_zip),
+             id = LAST_INSERT_ID(id)',
+            [
+                $pid, $c['dm_person_id'] ?? null, self::name($c), $c['first_name'] ?? null, $c['last_name'] ?? null, $c['contact_type'] ?? null,
+                isset($c['is_resident']) ? ((bool)$c['is_resident'] ? 1 : 0) : null,
+                $res['address'] ?? null, $res['city'] ?? null, $res['state'] ?? null, $res['zip'] ?? null, $now,
+            ]
+        );
+        $cid = (int)Db::pdo()->lastInsertId();
+        foreach ($c['phones'] ?? [] as $ph) {
+            $num = preg_replace('/\D/', '', (string)($ph['number'] ?? '')) ?? '';
+            if (strlen($num) === 11 && $num[0] === '1') {
+                $num = substr($num, 1);
+            }
+            if (strlen($num) !== 10) {
+                continue;
+            }
             Db::run(
-                'INSERT INTO contacts (parcel_id, dm_person_id, full_name, first_name, last_name, contact_type, is_resident, res_address, res_city, res_state, res_zip, created_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-                 ON DUPLICATE KEY UPDATE full_name = VALUES(full_name), first_name = VALUES(first_name), last_name = VALUES(last_name), contact_type = VALUES(contact_type),
-                 is_resident = VALUES(is_resident), res_address = VALUES(res_address), res_city = VALUES(res_city), res_state = VALUES(res_state), res_zip = VALUES(res_zip),
-                 id = LAST_INSERT_ID(id)',
+                'INSERT INTO phones (contact_id, number, phone_type, carrier, is_dnc, confidence, usage_2m, usage_12m, dnc_checked_at) VALUES (?,?,?,?,?,?,?,?,?)
+                 ON DUPLICATE KEY UPDATE phone_type = VALUES(phone_type), carrier = VALUES(carrier), is_dnc = VALUES(is_dnc), confidence = VALUES(confidence),
+                 usage_2m = VALUES(usage_2m), usage_12m = VALUES(usage_12m), dnc_checked_at = VALUES(dnc_checked_at)',
                 [
-                    $pid, $c['dm_person_id'] ?? null, self::name($c), $c['first_name'] ?? null, $c['last_name'] ?? null, $c['contact_type'] ?? null,
-                    isset($c['is_resident']) ? ((bool)$c['is_resident'] ? 1 : 0) : null,
-                    $res['address'] ?? null, $res['city'] ?? null, $res['state'] ?? null, $res['zip'] ?? null, $now,
+                    $cid, $num, $ph['type'] ?? null, $ph['carrier'] ?? null,
+                    array_key_exists('do_not_call', $ph) ? ((bool)$ph['do_not_call'] ? 1 : 0) : null,
+                    $dec($ph['match_confidence'] ?? null, 999.999), $ph['usage_2_months'] ?? null, $ph['usage_12_months'] ?? null, $now,
                 ]
             );
-            $cid = (int)Db::pdo()->lastInsertId();
-            foreach ($c['phones'] ?? [] as $ph) {
-                $num = preg_replace('/\D/', '', (string)($ph['number'] ?? '')) ?? '';
-                if (strlen($num) === 11 && $num[0] === '1') {
-                    $num = substr($num, 1);
-                }
-                if (strlen($num) !== 10) {
-                    continue;
-                }
-                Db::run(
-                    'INSERT INTO phones (contact_id, number, phone_type, carrier, is_dnc, confidence, usage_2m, usage_12m, dnc_checked_at) VALUES (?,?,?,?,?,?,?,?,?)
-                     ON DUPLICATE KEY UPDATE phone_type = VALUES(phone_type), carrier = VALUES(carrier), is_dnc = VALUES(is_dnc), confidence = VALUES(confidence),
-                     usage_2m = VALUES(usage_2m), usage_12m = VALUES(usage_12m), dnc_checked_at = VALUES(dnc_checked_at)',
-                    [
-                        $cid, $num, $ph['type'] ?? null, $ph['carrier'] ?? null,
-                        array_key_exists('do_not_call', $ph) ? ((bool)$ph['do_not_call'] ? 1 : 0) : null,
-                        $dec($ph['match_confidence'] ?? null, 999.999), $ph['usage_2_months'] ?? null, $ph['usage_12_months'] ?? null, $now,
-                    ]
-                );
+        }
+        foreach ($c['emails'] ?? [] as $em) {
+            $addr = strtolower(trim((string)($em['address'] ?? '')));
+            if ($addr === '' || !str_contains($addr, '@')) {
+                continue;
             }
-            foreach ($c['emails'] ?? [] as $em) {
-                $addr = strtolower(trim((string)($em['address'] ?? '')));
-                if ($addr === '' || !str_contains($addr, '@')) {
-                    continue;
-                }
-                Db::run(
-                    'INSERT INTO emails (contact_id, address, confidence, verification) VALUES (?,?,?,?)
-                     ON DUPLICATE KEY UPDATE confidence = VALUES(confidence), verification = VALUES(verification)',
-                    [$cid, $addr, $em['match_confidence'] ?? null, $em['verification_status'] ?? null]
-                );
-            }
+            Db::run(
+                'INSERT INTO emails (contact_id, address, confidence, verification) VALUES (?,?,?,?)
+                 ON DUPLICATE KEY UPDATE confidence = VALUES(confidence), verification = VALUES(verification)',
+                [$cid, $addr, $em['match_confidence'] ?? null, $em['verification_status'] ?? null]
+            );
         }
     }
 

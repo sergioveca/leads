@@ -70,6 +70,8 @@ final class Jobs
                 $n = SkipTrace::refreshMarket(250);
                 return $n ? "$n checked, " . (int)Db::val('SELECT COUNT(*) FROM properties WHERE dm_listed = 1') . ' listed for sale in all' : 'all checked';
             }, 20);
+            // DealMachine's misses get one more DealMachine try (cleaned address, owner name) before /tracerfy offers them
+            $this->every('dm_retry', 200, fn() => DmRetry::run(100, microtime(true) + max(10, min(40, $this->left() - 15))), 20);
         }
         $this->every('morning_check', 300, fn() => Health::morningTick(), 15); // 7:30 a.m. system check in Slack
         $this->every('text_costs', 3600, fn() => Costs::backfillTextCosts(), 10);

@@ -79,9 +79,10 @@ final class Tracerfy
     /**
      * DealMachine's misses worth a second trace: Home Detroit leads the SMS texts (pool, New, individual owner,
      * score/stack floors, never texted), traced by DealMachine without a textable mobile, never sent to Tracerfy,
-     * with a street address and not in an approved job yet.
+     * with a street address and not in an approved job yet. Since v1.23.0 a lead is only offered once the free DealMachine
+     * retry (DmRetry: cleaned address, owner-name search) has had its turn, while that retry is on.
      */
-    public static function where(): array
+    public static function where(bool $afterRetry = true): array
     {
         $f = LeadQuery::filters(['ws' => Workspace::DETROIT, 'view' => 'pool', 'status' => 'new', 'min' => (int)Sms::setting('sms_min_score'),
             'all' => ['individual'], 'stack' => (int)Sms::setting('sms_min_stack'), 'texted' => 'never']);
@@ -89,6 +90,9 @@ final class Tracerfy
         $w .= " AND p.traced_at IS NOT NULL AND p.tf_traced_at IS NULL AND p.address <> '' AND p.address NOT LIKE '0 %'
                 AND NOT EXISTS (SELECT 1 FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number
                     WHERE c.parcel_id = p.parcel_id AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0 AND o.id IS NULL)";
+        if ($afterRetry && DmRetry::enabled()) {
+            $w .= ' AND p.dm_retry_at IS NOT NULL';
+        }
         $queued = [];
         foreach (Db::all("SELECT sent FROM tracerfy_jobs WHERE status IN ('approved', 'submitted')") as $j) {
             foreach (json_decode((string)$j['sent'], true) ?: [] as $r) {
@@ -151,10 +155,13 @@ final class Tracerfy
         $sent = [];
         foreach ($rows as $r) {
             [$first, $last] = self::splitName((string)$r['owner1']);
+            // cleaned like the DealMachine retry (unit split off, ranges, leading zeros); the import matches on what was sent
+            [$street, $unit] = DmRetry::cleanStreet((string)$r['address']);
+            [$mailStreet, $mailUnit] = DmRetry::cleanStreet((string)($r['mail_address'] ?: $r['address']));
             $sent[] = [
-                'pid' => (string)$r['parcel_id'], 'address' => trim((string)$r['address']), 'city' => self::city($r), 'state' => 'MI',
+                'pid' => (string)$r['parcel_id'], 'address' => $street !== '' ? trim($street . ' ' . ($unit ?? '')) : trim((string)$r['address']), 'city' => self::city($r), 'state' => 'MI',
                 'zip' => substr((string)$r['zip'], 0, 5), 'first_name' => $first, 'last_name' => $last,
-                'mail_address' => trim((string)($r['mail_address'] ?: $r['address'])), 'mail_city' => trim((string)($r['mail_city'] ?: self::city($r))),
+                'mail_address' => $mailStreet !== '' ? trim($mailStreet . ' ' . ($mailUnit ?? '')) : trim((string)($r['mail_address'] ?: $r['address'])), 'mail_city' => trim((string)($r['mail_city'] ?: self::city($r))),
                 'mail_state' => trim((string)($r['mail_state'] ?: 'MI')), 'mailing_zip' => substr((string)($r['mail_zip'] ?: $r['zip']), 0, 5),
             ];
         }

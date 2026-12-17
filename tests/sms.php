@@ -586,6 +586,61 @@ unset($_SESSION['uid']);
 Db::run('DELETE FROM tracerfy_jobs');
 Tracerfy::$fake = null;
 
+// ---------------------------------------------------------------- DealMachine retry before Tracerfy (v1.23.0)
+check(\Leads\DmRetry::cleanStreet('0910-12 W. Retry St Apt 2') === ['910 W RETRY ST', 'APT 2'] && \Leads\DmRetry::cleanStreet('0 RETRY ST') === ['', null]
+    && \Leads\DmRetry::cleanStreet('77 Grand River #3B') === ['77 GRAND RIVER', 'UNIT 3B'] && \Leads\DmRetry::sameStreet('5 Far Road', '5 FAR RD')
+    && !\Leads\DmRetry::sameStreet('5 FAR RD', '7 FAR RD'), 'dm retry: county addresses cleaned (ranges, leading zeros, units), streets compared loosely');
+$dmCalls = [];
+\Leads\DealMachine::$fake = static function (string $method, string $path, ?array $body) use (&$dmCalls): array {
+    $dmCalls[] = [$path, $body];
+    if ($path === '/enrichment/address') {
+        return ['data' => array_map(static fn($a) => $a['street'] === '910 W RETRY ST'
+            ? ['matched' => true, 'dm_property_id' => 'prop_r1', 'address' => '910 W Retry St', 'zip' => '48126', 'contacts' => [
+                ['dm_person_id' => 'per_r1', 'first_name' => 'Rae', 'last_name' => 'Owner', 'contact_type' => 'owner', 'phones' => [['number' => '3135559101', 'type' => 'wireless', 'do_not_call' => false]]]]]
+            : ['matched' => false, 'match_failure' => ['code' => 'no_match']], $body['data']), 'credits' => ['used' => 1]];
+    }
+    if ($path === '/enrichment/name') {
+        return ['data' => $body['data'][0]['last_name'] === 'Doe' ? [
+            ['dm_person_id' => 'per_x', 'first_name' => 'Jane', 'last_name' => 'Doe', 'residence' => ['address' => '9 Other St'], 'phones' => [['number' => '3135559199', 'type' => 'wireless', 'do_not_call' => false]]],
+            ['dm_person_id' => 'per_r2', 'first_name' => 'Jane', 'last_name' => 'Doe', 'residence' => ['address' => '5 Far Road', 'zip' => '48201'], 'phones' => [['number' => '3135559102', 'type' => 'wireless', 'do_not_call' => false]]],
+        ] : [], 'credits' => ['used' => $body['data'][0]['last_name'] === 'Doe' ? 2 : 0]];
+    }
+    return [];
+};
+Env::set('DEALMACHINE_API_KEY', 'dm_test');
+foreach ([['R-1.', '0910-12 W. RETRY ST APT 2', null, 'OWNER, RAE', '910 W Retry Street', '48126', 0], ['R-2.', '920 RETRY ST', '48126', 'DOE, JANE', '5 FAR RD', '48201', 1],
+          ['R-3.', '930 RETRY ST', '48126', 'NOBODY, NED', '930 RETRY ST', '48126', 0]] as [$pid, $street, $zip, $owner, $mail, $mzip, $matched]) {
+    Db::run("INSERT INTO properties (parcel_id, workspace_id, county, municipality, address, zip, owner1, mail_address, mail_zip, is_entity, score, needs_score, status, traced_at, dm_matched, first_seen_at, updated_at)
+             VALUES (?, 1, 'WAYNE', 'DEARBORN', ?, ?, ?, ?, ?, 0, 95, 0, 'new', ?, ?, ?, ?)", [$pid, $street, $zip, $owner, $mail, $mzip, $now, $matched, $now, $now]);
+}
+$tfPids = static fn() => array_column(Db::all('SELECT p.parcel_id FROM properties p WHERE ' . Tracerfy::where()[0], Tracerfy::where()[1]), 'parcel_id');
+check(\Leads\DmRetry::enabled() && !array_intersect(['R-1.', 'R-2.', 'R-3.'], $tfPids()) && \Leads\DmRetry::waiting() >= 3, 'dm retry: Tracerfy waits until the DealMachine retry has run');
+$msg = \Leads\DmRetry::run(100);
+$addrCall = array_values(array_filter($dmCalls, static fn($c) => $c[0] === '/enrichment/address'))[0][1] ?? [];
+$streets = array_column($addrCall['data'] ?? [], 'street');
+check(($addrCall['anchor'] ?? '') === 'people' && ($addrCall['require_phone'] ?? false) === true && in_array('930 RETRY ST', $streets, true) && !in_array('920 RETRY ST', $streets, true)
+    && in_array(['street' => '910 W RETRY ST', 'city' => 'Dearborn', 'state' => 'MI', 'unit' => 'APT 2', 'zip' => '48126'], $addrCall['data'] ?? [], true),
+    'dm retry: only never-found properties go to the address lookup, cleaned, ZIP from the mailing address, paying only for owners with a phone: ' . json_encode($addrCall));
+check(\Leads\DmRetry::hasMobile('R-1.') && (int)Db::val("SELECT dm_matched FROM properties WHERE parcel_id = 'R-1.'") === 1, 'dm retry: the cleaned address finds the owner and a mobile');
+$r2 = Db::all("SELECT c.dm_person_id, ph.number FROM contacts c JOIN phones ph ON ph.contact_id = c.id WHERE c.parcel_id = 'R-2.'");
+check(count($r2) === 1 && $r2[0]['dm_person_id'] === 'per_r2' && $r2[0]['number'] === '3135559102', 'dm retry: the owner-name search keeps only the person at the mailing address, never a namesake');
+$nameCall = array_values(array_filter($dmCalls, static fn($c) => $c[0] === '/enrichment/name' && $c[1]['data'][0]['last_name'] === 'Doe'))[0][1] ?? [];
+check(($nameCall['location'] ?? null) === ['type' => 'zip_code', 'code' => '48201'] && ($nameCall['per_page'] ?? 0) === \Leads\DmRetry::PER_NAME, 'dm retry: name search in the mailing ZIP, few people per search');
+check(in_array('R-3.', $tfPids(), true) && !in_array('R-1.', $tfPids(), true) && !in_array('R-2.', $tfPids(), true) && \Leads\DmRetry::waiting() === 0
+    && (int)Db::val("SELECT credits_used FROM skiptrace_runs WHERE trigger_type = 'dm_retry' ORDER BY id DESC LIMIT 1") === 3,
+    'dm retry: found leads skip Tracerfy, the rest go to Tracerfy, credits counted: ' . $msg);
+$dmCalls = [];
+check(\Leads\DmRetry::run(100) === 'nothing waiting' && $dmCalls === [], 'dm retry: each lead is retried once');
+Db::setSetting('dm_retry_daily_credits', '3');
+Db::run("UPDATE properties SET dm_retry_at = NULL WHERE parcel_id = 'R-3.'");
+check(str_starts_with(\Leads\DmRetry::run(100), 'daily credit cap') && $dmCalls === [], 'dm retry: stops at the daily credit cap');
+Db::run("DELETE FROM settings WHERE `key` = 'dm_retry_daily_credits'");
+Db::run("DELETE FROM properties WHERE parcel_id IN ('R-1.', 'R-2.', 'R-3.')");
+Db::run("DELETE FROM contacts WHERE parcel_id IN ('R-1.', 'R-2.', 'R-3.')");
+Db::run("DELETE FROM skiptrace_runs WHERE trigger_type = 'dm_retry'");
+Env::set('DEALMACHINE_API_KEY', '');
+\Leads\DealMachine::$fake = null;
+
 // ---------------------------------------------------------------- clean up (tests/smoke.php runs next on the same database)
 Telnyx::$fake = null;
 $ids = array_column(Db::all("SELECT id FROM campaigns WHERE id = ? OR auto = 1", [$cid]), 'id');

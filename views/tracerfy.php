@@ -1,5 +1,5 @@
 <?php
-/** @var bool $configured @var int $candidates @var array $jobs @var ?int $balance @var float $price */
+/** @var bool $configured @var int $candidates @var array $jobs @var ?int $balance @var float $price @var array $retry */
 $usd = static fn(float $v): string => '$' . number_format($v, 2);
 $labels = ['approved' => 'Approved, sending', 'submitted' => 'At Tracerfy', 'scrub' => 'DNC scrub next', 'scrubbing' => 'DNC scrub running', 'done' => 'Done', 'failed' => 'Failed', 'cancelled' => 'Cancelled'];
 ?>
@@ -14,10 +14,23 @@ $labels = ['approved' => 'Approved, sending', 'submitted' => 'At Tracerfy', 'scr
 <?php endif; ?>
 
 <div class="card">
+  <h2 style="margin-top:0">DealMachine retry first</h2>
+  <p class="mute small" style="margin-top:0">Before a miss shows up below, Leads tries DealMachine once more for free: the county address is cleaned
+    (unit, house-number ranges, ZIP) and looked up again paying only for owners with a phone, then the county owner name is searched in the
+    owner's mailing ZIP, kept only when DealMachine has that person at the mailing address or the house. Plan credits only, no cash.</p>
+  <dl class="kv">
+    <dt>Status</dt><dd><?= $retry['enabled'] ? 'On, every few minutes' : 'Off' ?></dd>
+    <dt>Waiting for the retry</dt><dd><?= number_format($retry['waiting']) ?> leads</dd>
+    <dt>Retried</dt><dd><?= number_format($retry['retried']) ?> leads, <b><?= number_format($retry['found_mobile']) ?></b> now have a textable mobile (no Tracerfy needed)</dd>
+    <dt>Credits</dt><dd><?= number_format($retry['credits_today']) ?> today of <?= number_format($retry['daily_cap']) ?> a day · <?= number_format($retry['credits']) ?> in all</dd>
+  </dl>
+</div>
+
+<div class="card">
   <h2 style="margin-top:0">Approve a trace</h2>
   <dl class="kv">
     <dt>DealMachine misses</dt><dd><b><?= number_format($candidates) ?></b> leads the SMS would text (pool, New, individual owner, score floor, never texted)
-      with no textable mobile after DealMachine, not sent to Tracerfy yet</dd>
+      with no textable mobile after DealMachine and its retry, not sent to Tracerfy yet</dd>
     <dt>Price</dt><dd><?= e($usd($price)) ?> per credit · advanced = 2 credits (<?= e($usd(2 * $price)) ?>) per owner found, normal = 1 credit
       (<?= e($usd($price)) ?>) · misses free · <a href="/reports">change the price</a></dd>
     <?php if ($balance !== null): ?><dt>Balance</dt><dd><?= number_format($balance) ?> Tracerfy credits</dd><?php endif; ?>
