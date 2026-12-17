@@ -586,6 +586,58 @@ check(\Leads\Workspace::key(1, 'sms_auto') === 'sms_auto' && \Leads\Workspace::k
     'workspaces: own settings; Kortwin has no texting (no auto mode) until set up');
 \Leads\Db::setSetting('ws2.sms_enabled', '0');
 
+// ---------------------------------------------------------------- Claude access (API keys, JSON API tools, MCP)
+$key = \Leads\Api::createToken('CI', (int)$admin['id'], false);
+check(str_starts_with($key, 'lk_') && (int)Db::val('SELECT COUNT(*) FROM api_tokens WHERE token_hash = ?', [hash('sha256', $key)]) === 1
+    && (int)Db::val('SELECT COUNT(*) FROM api_tokens WHERE token_hash = ?', [$key]) === 0, 'access key: only its hash is stored');
+check(\Leads\Api::authenticate('Bearer nope') === null && \Leads\Api::authenticate(null) === null, 'access key: unknown or missing key refused');
+$tok = \Leads\Api::authenticate("Bearer $key");
+check($tok !== null && (int)$tok['user_id'] === (int)$admin['id'], 'access key: acts as its admin');
+check(\Leads\Api::authenticate(null, $key) !== null, 'access key: X-Api-Key header works too');
+$dash = \Leads\Api::call('dashboard', ['workspace' => 1]);
+check($dash['tracked'] > 0 && count($dash['top_leads']) === 10, 'api dashboard');
+$found = \Leads\Api::call('search_leads', ['min_score' => 0, 'status' => 'any', 'view' => 'all', 'limit' => 5]);
+check($found['total'] > 5 && count($found['leads']) === 5 && isset($found['leads'][0]['motivators']), 'api search_leads pages and lists motivators');
+$low = (string)Db::val('SELECT parcel_id FROM properties WHERE workspace_id = 1 ORDER BY score, parcel_id LIMIT 1');
+check(\Leads\Api::call('get_lead', ['parcel_id' => $low])['lead']['parcel_id'] === $low, 'api get_lead');
+$upd = \Leads\Api::call('update_lead', ['parcel_id' => $low, 'note' => 'Checked by Claude']);
+check($upd['message'] === 'Note added.' && Pipeline::events($low)[0]['body'] === 'Checked by Claude'
+    && (int)Db::val("SELECT COUNT(*) FROM audit_log WHERE action = 'api_update_lead'") === 1, 'api update_lead adds a note and is audited');
+try {
+    \Leads\Api::call('update_lead', ['parcel_id' => $low, 'status' => 'bogus']);
+    check(false, 'api rejects an unknown status');
+} catch (\InvalidArgumentException) {
+    check(true, 'api rejects an unknown status');
+}
+check(isset(\Leads\Api::call('saved_lists', [])['lists'][0]['name']) && isset(\Leads\Api::call('jobs', [])['jobs']) && array_key_exists('pace', \Leads\Api::call('sms_status', [])),
+    'api saved_lists, jobs, sms_status');
+try {
+    \Leads\Api::call('tracerfy_approve', ['leads' => 1, 'max_cost' => 100]);
+    check(false, 'a key without "can spend" cannot approve traces');
+} catch (\InvalidArgumentException $e) {
+    check(str_contains($e->getMessage(), 'cannot spend'), 'a key without "can spend" cannot approve traces');
+}
+\Leads\Api::authenticate('Bearer ' . \Leads\Api::createToken('CI spend', (int)$admin['id'], true));
+\Leads\Tracerfy::$fake = static fn() => ['status' => 200, 'body' => ['balance' => 100]];
+$q = \Leads\Api::call('tracerfy_quote', ['leads' => 10, 'type' => 'normal']);
+check($q['leads'] <= 10 && abs($q['max_cost'] - $q['leads'] * 6 * \Leads\Tracerfy::price()) < 0.01, 'api tracerfy_quote: at most (1 + 5 scrubs) credits a lead');
+\Leads\Tracerfy::$fake = null;
+// MCP: initialize, tools/list, tools/call, notifications, errors
+$init = \Leads\Api::mcp(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'initialize', 'params' => ['protocolVersion' => '2025-06-18', 'capabilities' => new \stdClass(), 'clientInfo' => ['name' => 'ci', 'version' => '1']]]);
+check($init['result']['protocolVersion'] === '2025-06-18' && isset($init['result']['capabilities']['tools']), 'mcp initialize');
+check(\Leads\Api::mcp(['jsonrpc' => '2.0', 'method' => 'notifications/initialized']) === null, 'mcp notifications get no reply');
+$tl = \Leads\Api::mcp(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/list']);
+check(count($tl['result']['tools']) === count(\Leads\Api::tools()) && in_array('search_leads', array_column($tl['result']['tools'], 'name'), true), 'mcp tools/list');
+$tc = \Leads\Api::mcp(['jsonrpc' => '2.0', 'id' => 3, 'method' => 'tools/call', 'params' => ['name' => 'get_lead', 'arguments' => ['parcel_id' => $low]]]);
+check($tc['result']['isError'] === false && $tc['result']['structuredContent']['lead']['parcel_id'] === $low && json_decode($tc['result']['content'][0]['text'], true) !== null, 'mcp tools/call');
+$bad = \Leads\Api::mcp(['jsonrpc' => '2.0', 'id' => 4, 'method' => 'tools/call', 'params' => ['name' => 'get_lead', 'arguments' => ['parcel_id' => 'nope']]]);
+check($bad['result']['isError'] === true && str_contains($bad['result']['content'][0]['text'], 'not found'), 'mcp tool errors come back as isError');
+check(\Leads\Api::mcp(['jsonrpc' => '2.0', 'id' => 5, 'method' => 'nope'])['error']['code'] === -32601, 'mcp unknown method');
+\Leads\Api::revokeToken((int)$tok['id']);
+check(\Leads\Api::authenticate("Bearer $key") === null, 'a revoked key stops working');
+unset($_SESSION['uid']);
+\Leads\Api::actAs(null);
+
 echo PHP_EOL . ($fails ? "$fails check(s) FAILED" : 'All checks passed') . PHP_EOL;
 file_put_contents(LEADS_ROOT . '/storage/cache/smoke_parcel.txt', $a);
 exit($fails ? 1 : 0);
