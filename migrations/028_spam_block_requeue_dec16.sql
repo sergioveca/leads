@@ -2,7 +2,7 @@
 -- follow-up #1, and those sellers are re-queued for the blocked step with an old due date, so the sender (follow-ups:
 -- most overdue first) takes them first on Dec 17; its goal pacing spreads them over the day with the first texts.
 -- Opt-outs, replies, DNC and Podio still block at send time (Sms::blocker).
-INSERT INTO settings (`key`, `value`) VALUES ('sms_tpl_1', '{first_name}, following up on {address}. Do you still own it, or do I have the wrong person?')
+INSERT INTO settings (`key`, `value`) VALUES ('sms_tpl_1', '{first_name}, Ron with Home Detroit again. I''d still like to buy {address} if you''d ever consider it. Is it still yours?')
 ON DUPLICATE KEY UPDATE `value` = VALUES(`value`);
 
 UPDATE sms_threads t
