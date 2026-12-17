@@ -238,6 +238,14 @@ $other = $event('message.finalized', ['id' => 'from-the-other-app', 'to' => [['s
 [$ts, $sig] = $sign($other);
 $wOther = Sms::receive($other, $sig, $ts);
 check(true, 'status of a text sent by the other SMS app is ignored');
+// Telnyx 40002 (blocked as spam, temporary): the first time the thread goes back to the blocked step a few days later
+Db::run("INSERT INTO sms_threads (phone, workspace_id, step, state, next_at, created_at) VALUES ('3135559077', 1, 2, 'active', UTC_TIMESTAMP() + INTERVAL 4 DAY, UTC_TIMESTAMP())");
+Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, error, created_at) VALUES ('3135559077', 'outbound', 'x', 1, 'failed', '40002 Blocked as spam - temporary', UTC_TIMESTAMP())");
+$rt = Sms::retrySpamBlock('3135559077', 1);
+$t77 = Db::one("SELECT * FROM sms_threads WHERE phone = '3135559077'");
+check($rt && (int)$t77['step'] === 1 && $t77['state'] === 'active' && $t77['next_at'] > gmdate('Y-m-d H:i:s', time() + 2 * 86400), '40002 once: same step again in a few days');
+Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, error, created_at) VALUES ('3135559077', 'outbound', 'x', 1, 'failed', '40002 Blocked as spam - temporary', UTC_TIMESTAMP())");
+check(!Sms::retrySpamBlock('3135559077', 1), '40002 twice: no more retries (the thread stops)');
 
 // forwarding
 Env::set('TELNYX_FORWARD_URL', 'http://127.0.0.1:9/webhooks/telnyx');
@@ -252,7 +260,7 @@ Sms::dispatch(microtime(true) + 5);
 Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559005'");
 $sentTo = [];
 Sms::dispatch(microtime(true) + 5);
-check(($sentTo[0]['text'] ?? '') === 'Hi, Ron with Home Detroit again. regarding 500 Main St, would you even consider selling it?', 'follow-up 1 text: ' . ($sentTo[0]['text'] ?? ''));
+check(($sentTo[0]['text'] ?? '') === "Eve, Ron with Home Detroit again. I'd still like to buy 500 Main St if you'd ever consider it. Is it still yours?", 'follow-up 1 text: ' . ($sentTo[0]['text'] ?? ''));
 Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559005'");
 $sentTo = [];
 Sms::dispatch(microtime(true) + 5);
