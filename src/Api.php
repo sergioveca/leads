@@ -109,6 +109,8 @@ final class Api
                 ['type' => 'object', 'properties' => ['workspace' => $ws]]],
             'sms_status' => ['read', 'Home Detroit texting today: auto mode, pace, texts sent, replies, Podio leads today, goal and text budget, follow-ups due.',
                 ['type' => 'object', 'properties' => new \stdClass()]],
+            'sms_failures' => ['read', 'Home Detroit texts that failed on one Detroit day (default yesterday): outbound totals by status, failures by Telnyx error code, sequence step, phone type, carrier and hour, and a few examples.',
+                ['type' => 'object', 'properties' => ['day' => ['type' => 'string', 'description' => 'YYYY-MM-DD, Detroit time (default yesterday)']]]],
             'jobs' => ['read', 'Scheduled jobs: status, last success, message, and what is still waiting.',
                 ['type' => 'object', 'properties' => new \stdClass()]],
             'tracerfy_status' => ['read', 'Tracerfy: DealMachine misses waiting for a second trace, credits balance, price, recent jobs, and today\'s Claude spending vs. the daily cap.',
@@ -150,6 +152,7 @@ final class Api
                 'count' => $l['last_count'] !== null ? (int)$l['last_count'] : null, 'filters' => $l['query']], Lists::all(self::ws($a)))],
             'sms_status' => self::smsStatus(),
             'jobs' => ['jobs' => Db::all('SELECT job, status, last_success_at, rows_last_run, message FROM job_state ORDER BY job'), 'waiting' => Jobs::pending()],
+            'sms_failures' => self::smsFailures((string)($a['day'] ?? '')),
             'tracerfy_status' => self::tracerfyStatus(),
             'tracerfy_quote' => self::tracerfyQuote($a),
             'tracerfy_approve' => self::tracerfyApprove($a),
@@ -283,6 +286,33 @@ final class Api
             'budget' => SmsPlanner::budget(),
             'follow_ups_due' => SmsPlanner::dueByKind(),
             'unread' => Workspace::unread(Workspace::DETROIT),
+        ];
+    }
+
+    /** Why texts failed on one Detroit day: Telnyx error codes (stored by the webhook) and where they cluster. */
+    private static function smsFailures(string $day): array
+    {
+        if ($day === '') {
+            $d = Sms::now()->modify('-1 day')->setTime(0, 0);
+        } elseif (preg_match('/^\d{4}-\d{2}-\d{2}$/', $day) && ($p = \DateTimeImmutable::createFromFormat('!Y-m-d', $day, new \DateTimeZone(Sms::TZ)))) {
+            $d = $p;
+        } else {
+            throw new \InvalidArgumentException('day must be YYYY-MM-DD.');
+        }
+        $range = [Sms::utc($d), Sms::utc($d->modify('+1 day'))];
+        $bad = "m.direction = 'outbound' AND m.created_at >= ? AND m.created_at < ? AND m.status IN ('failed', 'error')";
+        $type = '(SELECT ph.phone_type FROM phones ph WHERE ph.number = m.phone ORDER BY ph.id DESC LIMIT 1)';
+        $carrier = '(SELECT ph.carrier FROM phones ph WHERE ph.number = m.phone ORDER BY ph.id DESC LIMIT 1)';
+        return [
+            'day' => $d->format('Y-m-d'),
+            'by_status' => Db::all("SELECT m.status, COUNT(*) AS n FROM sms_messages m WHERE m.direction = 'outbound' AND m.created_at >= ? AND m.created_at < ? GROUP BY m.status ORDER BY n DESC", $range),
+            'failed_by_error' => Db::all("SELECT m.status, COALESCE(m.error, '') AS error, COUNT(*) AS n FROM sms_messages m WHERE $bad GROUP BY m.status, m.error ORDER BY n DESC LIMIT 30", $range),
+            'failed_by_step' => Db::all("SELECT m.step, COUNT(*) AS n FROM sms_messages m WHERE $bad GROUP BY m.step ORDER BY m.step", $range),
+            'failed_by_phone_type' => Db::all("SELECT COALESCE($type, '?') AS phone_type, COUNT(*) AS n FROM sms_messages m WHERE $bad GROUP BY 1 ORDER BY n DESC", $range),
+            'failed_by_carrier' => Db::all("SELECT COALESCE($carrier, '?') AS carrier, COUNT(*) AS n FROM sms_messages m WHERE $bad GROUP BY 1 ORDER BY n DESC LIMIT 15", $range),
+            'failed_by_hour_utc' => Db::all("SELECT HOUR(m.created_at) AS hour, COUNT(*) AS n FROM sms_messages m WHERE $bad GROUP BY 1 ORDER BY 1", $range),
+            'examples' => Db::all("SELECT m.phone, m.step, m.status, m.error, m.created_at, $type AS phone_type, $carrier AS carrier, t.parcel_id FROM sms_messages m
+                                   LEFT JOIN sms_threads t ON t.phone = m.phone WHERE $bad ORDER BY m.id DESC LIMIT 10", $range),
         ];
     }
 
