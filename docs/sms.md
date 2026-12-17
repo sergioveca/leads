@@ -49,7 +49,7 @@ re-posts Leads' card and deletes other bot seller cards for that number from the
 3. Sequence (editable on `/sms`): day 0, then follow-ups 3, 7 and 14 days after the first text (moved to the next
    sending slot when they land outside the window):
    - "Hey it's Ron with Home Detroit, would you consider an offer on {address} if price and terms made sense?"
-   - "Hi, Ron with Home Detroit again. regarding {address}, would you even consider selling it?"
+   - "{first_name}, Ron with Home Detroit again. I'd still like to buy {address} if you'd ever consider it. Is it still yours?" (v1.22.2; the old "would you even consider selling it?" got spam blocks)
    - "{first_name}, checking back on {address}, are you open to receiving an offer on it?"
    - "Last note from Ron at Home Detroit about {address}. If you ever would consider an offer, just reply here."
 

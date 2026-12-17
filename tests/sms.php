@@ -260,7 +260,7 @@ Sms::dispatch(microtime(true) + 5);
 Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559005'");
 $sentTo = [];
 Sms::dispatch(microtime(true) + 5);
-check(($sentTo[0]['text'] ?? '') === 'Hi, Ron with Home Detroit again. regarding 500 Main St, would you even consider selling it?', 'follow-up 1 text: ' . ($sentTo[0]['text'] ?? ''));
+check(($sentTo[0]['text'] ?? '') === "Eve, Ron with Home Detroit again. I'd still like to buy 500 Main St if you'd ever consider it. Is it still yours?", 'follow-up 1 text: ' . ($sentTo[0]['text'] ?? ''));
 Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559005'");
 $sentTo = [];
 Sms::dispatch(microtime(true) + 5);

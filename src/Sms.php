@@ -22,7 +22,7 @@ final class Sms
 
     public const TEMPLATES = [
         "Hey it's Ron with Home Detroit, would you consider an offer on {address} if price and terms made sense?",
-        'Hi, Ron with Home Detroit again. regarding {address}, would you even consider selling it?',
+        "{first_name}, Ron with Home Detroit again. I'd still like to buy {address} if you'd ever consider it. Is it still yours?", // v1.22.2: the old wording got 40002 spam blocks
         '{first_name}, checking back on {address}, are you open to receiving an offer on it?',
         'Last note from Ron at Home Detroit about {address}. If you ever would consider an offer, just reply here.',
         // text 5, only for leads with a foreclosure date still ahead (no flag words: no foreclosure / cash / taxes / $)
