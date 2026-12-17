@@ -697,7 +697,7 @@ final class Sms
             return;
         }
         if (in_array($type, ['message.sent', 'message.finalized'], true) && !empty($p['id'])) {
-            $msg = Db::one("SELECT id, phone, status FROM sms_messages WHERE telnyx_id = ? AND direction = 'outbound'", [(string)$p['id']]);
+            $msg = Db::one("SELECT id, phone, status, step FROM sms_messages WHERE telnyx_id = ? AND direction = 'outbound'", [(string)$p['id']]);
             if (!$msg) {
                 return; // sent by the other SMS app
             }
@@ -713,6 +713,9 @@ final class Sms
                 Db::run("UPDATE sms_messages SET status = 'failed', error = ? WHERE id = ?", [mb_substr(trim($code . ' ' . ($err['title'] ?? $st)), 0, 255), $msg['id']]);
                 if ($code === '40300') {
                     self::optOut($msg['phone'], 'Telnyx: recipient opted out (40300)');
+                }
+                if ($code === '40002' && $msg['step'] !== null && self::retrySpamBlock($msg['phone'], (int)$msg['step'])) {
+                    return; // "blocked as spam - temporary": same text again in a few days, once
                 }
                 self::stop($msg['phone'], 'delivery_failed' . ($code !== '' ? "_$code" : ''), 'failed');
             } elseif ($st !== '' && $msg['status'] === 'sent') {
@@ -800,6 +803,25 @@ final class Sms
         $word = strtoupper(trim((string)preg_replace('/[^A-Za-z ]/', '', (string)($d['payload']['text'] ?? ''))));
         return strlen($phone) === 10 && !in_array($word, array_merge(self::STOP_WORDS, self::START_WORDS), true)
             && self::ownsReply($phone, (string)($d['payload']['to'][0]['phone_number'] ?? ''));
+    }
+
+    /**
+     * Telnyx 40002 ("Blocked as spam - temporary") is a carrier filter, not a bad number: the first time it happens to a
+     * number, its thread goes back to the blocked step and is due again SPAM_RETRY_DAYS later (next sending slot).
+     * A second 40002 stops the thread as before. Returns false when the thread was not re-queued.
+     */
+    public const SPAM_RETRY_DAYS = 3;
+
+    public static function retrySpamBlock(string $phone, int $step): bool
+    {
+        $phone = Telnyx::phone10($phone);
+        $blocks = (int)Db::val("SELECT COUNT(*) FROM sms_messages WHERE phone = ? AND direction = 'outbound' AND status = 'failed' AND error LIKE '40002%'", [$phone]);
+        if ($blocks > 1) {
+            return false;
+        }
+        $next = self::utc(self::nextSlot(self::now()->modify('+' . self::SPAM_RETRY_DAYS . ' days')));
+        return Db::run("UPDATE sms_threads SET step = ?, state = 'active', stop_reason = NULL, next_at = ? WHERE phone = ? AND state IN ('active', 'done')",
+            [$step, $next, $phone])->rowCount() > 0;
     }
 
     /** Cron: retries forwards that failed (or never ran) in the last 24 hours, up to 10 tries each. */

@@ -56,7 +56,10 @@ re-posts Leads' card and deletes other bot seller cards for that number from the
    `{address}` is the street only ("7296 Fenton St"); a missing first name becomes "Hi".
 4. Follow-ups stop on: any reply, STOP (also added to `opt_outs`), a send error or failed delivery, the number in
    Podio (`PodioSeller::create` stops it), DNC, the lead dead/closed or delivered to a client, or "Stop follow-ups" on
-   the thread page. Telnyx answers STOP/HELP itself (profile keywords).
+   the thread page. Telnyx answers STOP/HELP itself (profile keywords). Exception (v1.22.2): the first Telnyx 40002
+   "Blocked as spam - temporary" on a number puts it back on the same step 3 days later (`Sms::retrySpamBlock`); a
+   second 40002 stops it. Dec 16, 2026: 106 follow-up #1 texts got 40002; follow-up #1 was reworded and they were
+   re-queued (migration 028).
 
 Replies show on `/sms` (Replies / Unread) and on the lead's timeline; the thread page links to **New Podio Seller**,
 which now reads the thread from Leads first (the SMS app bridge is the fallback for older texts). A typed reply on the
