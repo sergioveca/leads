@@ -8,6 +8,9 @@ final class DealMachine
 {
     public const WAYNE_FIPS = '26163';
 
+    /** Tests only: fn(string $method, string $path, ?array $body): array replaces the HTTP call. */
+    public static $fake = null;
+
     public function __construct(private string $apiKey)
     {
     }
@@ -19,6 +22,9 @@ final class DealMachine
 
     private function call(string $method, string $path, ?array $body = null, int $timeout = 120): array
     {
+        if (self::$fake !== null) {
+            return (self::$fake)($method, $path, $body);
+        }
         $headers = ['Authorization: Bearer ' . $this->apiKey, 'Accept: application/json', 'X-DealMachine-Source: leads'];
         $payload = null;
         if ($body !== null) {
@@ -94,6 +100,33 @@ final class DealMachine
             'data' => array_map(static fn($a) => ['full_address' => $a], array_values($addresses)),
             'contact_audience' => $audience,
             'fields' => self::EXTRA_FIELDS,
+        ]);
+    }
+
+    /**
+     * Address lookup that pays for owners only (DmRetry): anchor "people" + require_phone, so a miss or an owner with no
+     * phone costs nothing and a property found adds no property credit. Results stay one per input, in order.
+     *
+     * @param array[] $addresses structured {street, unit?, city, state, zip?}, max 250
+     */
+    public function enrichByAddressPeople(array $addresses): array
+    {
+        return $this->call('POST', '/enrichment/address', [
+            'data' => array_values($addresses),
+            'anchor' => 'people',
+            'contact_audience' => 'owners',
+            'require_phone' => true,
+        ]);
+    }
+
+    /** Person search by name in one ZIP (1 people credit per person returned, repeats in the cycle free). */
+    public function enrichByName(string $first, string $last, string $zip, int $perPage = 5): array
+    {
+        return $this->call('POST', '/enrichment/name', [
+            'data' => [['first_name' => $first, 'last_name' => $last]],
+            'location' => ['type' => 'zip_code', 'code' => $zip],
+            'per_page' => max(1, min(100, $perPage)),
+            'page' => 1,
         ]);
     }
 

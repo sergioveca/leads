@@ -22,7 +22,7 @@ made it: changes go to the activity log as `api_<tool>` with the key's first cha
 | `dashboard` | read | Counts, credits, auto mode, pipeline, top 10 leads (per workspace, 1 = Home Detroit, 2 = Kortwin) |
 | `search_leads` | read | The Leads page filters (motivators all/any/none, stack, score, status, view, traced, texted, county, zip, saved list), paged, max 100 |
 | `get_lead` | read | Property, signals, owners with phones (DNC/opt-out) and emails, last 30 texts, status/notes timeline |
-| `saved_lists`, `jobs`, `sms_status`, `sms_failures`, `tracerfy_status` | read | Lists with counts; scheduled jobs; today's texting, goal, budget, follow-ups due; one day's failed texts by Telnyx error, step, phone type and hour; Tracerfy misses, balance, jobs, Claude's spend today |
+| `saved_lists`, `jobs`, `sms_status`, `sms_failures`, `tracerfy_status`, `dm_retry_status` | read | Lists with counts; scheduled jobs; today's texting, goal, budget, follow-ups due; one day's failed texts by Telnyx error, step, phone type and hour; Tracerfy misses, balance, jobs, Claude's spend today; the DealMachine retry that runs before Tracerfy |
 | `update_lead` | write | Status and/or note (same as the lead page) |
 | `tracerfy_quote` | read | At-most cost of tracing the best N misses (nothing approved) |
 | `tracerfy_approve` | spend | Approves that trace; the cron sends it within 10 minutes |
