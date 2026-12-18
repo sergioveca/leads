@@ -111,6 +111,8 @@ final class Api
                 ['type' => 'object', 'properties' => new \stdClass()]],
             'sms_failures' => ['read', 'Home Detroit texts that failed on one Detroit day (default yesterday): outbound totals by status, failures by Telnyx error code, sequence step, phone type, carrier and hour, and a few examples.',
                 ['type' => 'object', 'properties' => ['day' => ['type' => 'string', 'description' => 'YYYY-MM-DD, Detroit time (default yesterday)']]]],
+            'sms_by_source' => ['read', 'Home Detroit texts by where the number came from (Tracerfy vs DealMachine) over a date range (Detroit days, default last 7): sent, delivered, failed by error, replies, opt-outs and Podio leads, per source and per sequence step.',
+                ['type' => 'object', 'properties' => ['from' => ['type' => 'string', 'description' => 'YYYY-MM-DD (default 7 days ago)'], 'to' => ['type' => 'string', 'description' => 'YYYY-MM-DD inclusive (default today)']]]],
             'jobs' => ['read', 'Scheduled jobs: status, last success, message, and what is still waiting.',
                 ['type' => 'object', 'properties' => new \stdClass()]],
             'tracerfy_status' => ['read', 'Tracerfy: DealMachine misses waiting for a second trace, credits balance, price, recent jobs, and today\'s Claude spending vs. the daily cap.',
@@ -155,6 +157,7 @@ final class Api
             'sms_status' => self::smsStatus(),
             'jobs' => ['jobs' => Db::all('SELECT job, status, last_success_at, rows_last_run, message FROM job_state ORDER BY job'), 'waiting' => Jobs::pending()],
             'sms_failures' => self::smsFailures((string)($a['day'] ?? '')),
+            'sms_by_source' => self::smsBySource((string)($a['from'] ?? ''), (string)($a['to'] ?? '')),
             'tracerfy_status' => self::tracerfyStatus(),
             'dm_retry_status' => DmRetry::stats(),
             'tracerfy_quote' => self::tracerfyQuote($a),
@@ -317,6 +320,59 @@ final class Api
             'examples' => Db::all("SELECT m.phone, m.step, m.status, m.error, m.created_at, $type AS phone_type, $carrier AS carrier, t.parcel_id FROM sms_messages m
                                    LEFT JOIN sms_threads t ON t.phone = m.phone WHERE $bad ORDER BY m.id DESC LIMIT 10", $range),
         ];
+    }
+
+    /** Deliverability and results of texts by number source: Tracerfy (a Tracerfy contact has the number) or DealMachine. */
+    private static function smsBySource(string $from, string $to): array
+    {
+        $tz = new \DateTimeZone(Sms::TZ);
+        $day = static function (string $v, \DateTimeImmutable $def) use ($tz): \DateTimeImmutable {
+            if ($v === '') {
+                return $def;
+            }
+            $d = preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? \DateTimeImmutable::createFromFormat('!Y-m-d', $v, $tz) : false;
+            if (!$d) {
+                throw new \InvalidArgumentException('Dates must be YYYY-MM-DD.');
+            }
+            return $d;
+        };
+        $today = Sms::now()->setTime(0, 0);
+        $f = $day($from, $today->modify('-6 days'));
+        $t = $day($to, $today);
+        $range = [Sms::utc($f), Sms::utc($t->modify('+1 day'))];
+        $src = "CASE WHEN EXISTS (SELECT 1 FROM phones ph JOIN contacts c ON c.id = ph.contact_id WHERE ph.number = m.phone AND c.contact_type = 'tracerfy') THEN 'tracerfy' ELSE 'dealmachine' END";
+        $out = "m.direction = 'outbound' AND m.step IS NOT NULL AND m.created_at >= ? AND m.created_at < ?";
+        $rows = Db::all("SELECT $src AS source, m.step, m.status, COUNT(*) AS n, COUNT(DISTINCT m.phone) AS numbers FROM sms_messages m WHERE $out GROUP BY 1, 2, 3", $range);
+        $res = [];
+        foreach ($rows as $r) {
+            $s = &$res[$r['source']];
+            $s ??= ['texts' => 0, 'delivered' => 0, 'failed' => 0, 'pending' => 0, 'by_step' => []];
+            $n = (int)$r['n'];
+            $k = $r['status'] === 'delivered' ? 'delivered' : (in_array($r['status'], ['failed', 'error'], true) ? 'failed' : 'pending');
+            $s['texts'] += $n;
+            $s[$k] += $n;
+            $s['by_step'][(int)$r['step']][$k] = ($s['by_step'][(int)$r['step']][$k] ?? 0) + $n;
+            unset($s);
+        }
+        foreach (Db::all("SELECT $src AS source, COALESCE(m.error, '') AS error, COUNT(*) AS n FROM sms_messages m WHERE $out AND m.status IN ('failed', 'error') GROUP BY 1, 2 ORDER BY n DESC", $range) as $r) {
+            $res[$r['source']]['failed_by_error'][] = ['error' => $r['error'], 'n' => (int)$r['n']];
+        }
+        // per number texted in the range: replied, opted out, pushed to Podio (any time after)
+        $per = Db::all("SELECT $src AS source, COUNT(*) AS numbers,
+                SUM(EXISTS (SELECT 1 FROM sms_messages i WHERE i.phone = m.phone AND i.direction = 'inbound' AND i.created_at >= m.first_at)) AS replied,
+                SUM(EXISTS (SELECT 1 FROM opt_outs o WHERE o.value = m.phone AND o.kind = 'phone' AND o.created_at >= m.first_at)) AS opted_out,
+                SUM(EXISTS (SELECT 1 FROM podio_pushes pp WHERE pp.phone = m.phone AND pp.created_at >= m.first_at)) AS podio
+            FROM (SELECT m.phone, MIN(m.created_at) AS first_at FROM sms_messages m WHERE $out GROUP BY m.phone) m GROUP BY 1", $range);
+        foreach ($per as $r) {
+            $res[$r['source']] += ['numbers_texted' => (int)$r['numbers'], 'numbers_replied' => (int)$r['replied'], 'numbers_opted_out' => (int)$r['opted_out'], 'numbers_in_podio' => (int)$r['podio']];
+        }
+        foreach ($res as &$s) {
+            $done = $s['delivered'] + $s['failed'];
+            $s['delivery_rate'] = $done > 0 ? round($s['delivered'] / $done * 100, 1) : null;
+            ksort($s['by_step']);
+        }
+        unset($s);
+        return ['from' => $f->format('Y-m-d'), 'to' => $t->format('Y-m-d'), 'sources' => $res];
     }
 
     // ---------------------------------------------------------------- Tracerfy (spending)

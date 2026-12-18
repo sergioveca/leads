@@ -609,7 +609,7 @@ try {
 } catch (\InvalidArgumentException) {
     check(true, 'api rejects an unknown status');
 }
-check(isset(\Leads\Api::call('saved_lists', [])['lists'][0]['name']) && isset(\Leads\Api::call('jobs', [])['jobs']) && array_key_exists('pace', \Leads\Api::call('sms_status', [])) && isset(\Leads\Api::call('sms_failures', [])['failed_by_error']),
+check(isset(\Leads\Api::call('saved_lists', [])['lists'][0]['name']) && isset(\Leads\Api::call('jobs', [])['jobs']) && array_key_exists('pace', \Leads\Api::call('sms_status', [])) && isset(\Leads\Api::call('sms_failures', [])['failed_by_error']) && isset(\Leads\Api::call('sms_by_source', [])['sources']),
     'api saved_lists, jobs, sms_status');
 try {
     \Leads\Api::call('tracerfy_approve', ['leads' => 1, 'max_cost' => 100]);
