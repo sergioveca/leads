@@ -246,6 +246,18 @@ $t77 = Db::one("SELECT * FROM sms_threads WHERE phone = '3135559077'");
 check($rt && (int)$t77['step'] === 1 && $t77['state'] === 'active' && $t77['next_at'] > gmdate('Y-m-d H:i:s', time() + 2 * 86400), '40002 once: same step again in a few days');
 Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, error, created_at) VALUES ('3135559077', 'outbound', 'x', 1, 'failed', '40002 Blocked as spam - temporary', UTC_TIMESTAMP())");
 check(!Sms::retrySpamBlock('3135559077', 1), '40002 twice: no more retries (the thread stops)');
+// multi-line: numbers from the SMS page, sticky sender per seller, new sellers to the quietest open number
+Db::setSetting('sms_from_numbers', '+13135145008, 3139086075 ,+1 (313) 908-5226');
+check(\Leads\Telnyx::numbers() === ['+13135145008', '+13139086075', '+13139085226'] && \Leads\Telnyx::from() === '+13135145008', 'sending numbers: list cleaned to E.164, first is main');
+check(Sms::leadsNumber('+13139085226') && Sms::leadsNumber('3139086075') && !Sms::leadsNumber('+13130000000'), 'replies to any of our numbers are ours');
+$open = ['+13135145008' => 40, '+13139086075' => 12, '+13139085226' => 30];
+check(Sms::pickLine(['from_number' => null], $open) === '+13139086075', 'new seller: the number with the fewest texts today');
+check(Sms::pickLine(['from_number' => '+13139085226'], $open) === '+13139085226', 'known seller: always the same number');
+check(Sms::pickLine(['from_number' => '+13139085226'], ['+13135145008' => 1]) === null, 'known seller whose number is braked: waits');
+check(Sms::pickLine(['from_number' => '+19999999999'], ['+13135145008' => 1]) === '+13135145008', 'number no longer ours: reassigned');
+Db::run("INSERT INTO sms_threads (phone, workspace_id, step, state, from_number, created_at) VALUES ('3135559088', 1, 1, 'active', '+13139085226', UTC_TIMESTAMP())");
+check(Sms::lineFor('3135559088') === '+13139085226' && Sms::lineFor('3135559089') === '+13135145008', 'manual reply: from the seller\'s number, else the main one');
+Db::run("DELETE FROM sms_threads WHERE phone = '3135559088'");
 // Tracerfy cap: only sms_tf_daily_max first texts a day to Tracerfy numbers
 Db::run("INSERT INTO contacts (parcel_id, dm_person_id, full_name, contact_type, created_at) VALUES ('TF-1.', 'tf', 'Tf Owner', 'tracerfy', UTC_TIMESTAMP())");
 $tfc = (int)Db::pdo()->lastInsertId();
@@ -277,6 +289,12 @@ check(Sms::spamBrake() === null, 'spam brake: after the pause only newer texts c
 $st['released'] = 0;
 Db::setSetting('sms_brake', (string)json_encode($st));
 check(Sms::spamBrake() === 'spam brake: stopped for today' && Sms::spamBrake() === 'spam brake: stopped for today (carriers blocking texts as spam)', 'spam brake: a second brake stops texting for the day');
+// multi-line: brake per number, only that number's texts count
+Db::run("UPDATE sms_messages SET from_number = '+13139086075' WHERE phone LIKE '31355588%'");
+Db::run("DELETE FROM settings WHERE `key` LIKE 'sms\\_brake%'");
+check(str_starts_with((string)Sms::spamBrake('+13139086075'), 'spam brake: paused') && Sms::spamBrake('+13135145008') === null,
+    'spam brake per number: only the number with the blocks pauses');
+Db::run("DELETE FROM settings WHERE `key` LIKE 'sms\\_brake%' OR `key` LIKE 'sms\\_alert\\_spam%'");
 Db::run("DELETE FROM sms_messages WHERE phone LIKE '31355588%'");
 Db::run('UPDATE sms_messages SET created_at = created_at + INTERVAL 3 HOUR');
 Db::run("DELETE FROM settings WHERE `key` IN ('sms_brake', 'sms_alert_spam_brake', 'sms_alert_spam_brake_day')");

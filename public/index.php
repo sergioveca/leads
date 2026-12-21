@@ -897,7 +897,7 @@ switch (true) {
             $text = \Leads\Sms::render(0, ['first_name' => 'Test', 'address' => '123 Test St, Detroit, MI 48201']);
             $res = \Leads\Telnyx::send($phone, $text);
             Db::run("INSERT INTO sms_messages (phone, direction, body, status, telnyx_id, from_number, user_id, created_at) VALUES (?, 'outbound', ?, 'sent', ?, ?, ?, UTC_TIMESTAMP())",
-                [$phone, $text, $res['id'], \Leads\Telnyx::from(), $user['id']]);
+                [$phone, $text, $res['id'], \Leads\Telnyx::from(), $user['id']]); // the main number
             Auth::audit('sms_test', $phone);
             View::flash('Test text sent to ' . phone_fmt($phone) . '. Its delivery status shows on the thread once Telnyx reports it.');
         } catch (\Throwable $e) {

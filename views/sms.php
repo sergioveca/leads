@@ -6,7 +6,7 @@ $auto = $settings['sms_auto'] === '1';
 $days = array_map('intval', explode(',', $settings['sms_days']));
 $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => 'Stopped', 'failed' => 'Failed', 'done' => 'Sequence done'];
 ?>
-<h1>SMS <span class="mute small">Home Detroit · Telnyx <?= e(\Leads\Telnyx::from() ?: 'number not set') ?></span></h1>
+<h1>SMS <span class="mute small">Home Detroit · Telnyx <?= e(implode(' · ', \Leads\Telnyx::numbers()) ?: 'number not set') ?></span></h1>
 
 <?php if (!$configured): ?>
 <div class="flash err">Telnyx is not configured: TELNYX_API_KEY and TELNYX_FROM_NUMBER must be in the server .env.</div>
@@ -166,6 +166,8 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
         <p class="filters"><label>Fast pause when behind: from<input type="number" name="sms_fast_gap_min" min="0" max="120" value="<?= e($settings['sms_fast_gap_min']) ?>" style="width:70px"></label>
           <label>to<input type="number" name="sms_fast_gap_max" min="0" max="300" value="<?= e($settings['sms_fast_gap_max']) ?>" style="width:70px"></label>
           <span class="mute small">The planner uses it for the rest of the day only when the normal pause can't reach the goal.</span></p>
+        <p class="filters"><label>Sending numbers<input type="text" name="sms_from_numbers" value="<?= e(implode(', ', \Leads\Telnyx::numbers())) ?>" style="width:360px"></label>
+          <span class="mute small">All on the HomeDetroit_ACQ profile and 10DLC campaign. Each seller stays on one number; new sellers go to the number with the fewest texts today; each number has its own spam brake. Same total volume.</span></p>
         <p><label><input type="checkbox" name="sms_allow_fast" value="1" <?= $settings['sms_allow_fast'] === '1' ? 'checked' : '' ?>> Allow the fast pause</label>
           <span class="mute small">Off = no catch-up bursts when behind on the goal (bursts get texts blocked as spam).</span></p>
         <p class="filters"><label>Tracerfy first texts a day<input type="number" name="sms_tf_daily_max" min="0" max="2000" value="<?= e($settings['sms_tf_daily_max']) ?>" style="width:80px"></label>

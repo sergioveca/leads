@@ -143,6 +143,18 @@ final class Sms
         $int('sms_fu_daily_max', 0, 2000);
         $int('sms_new_share', 0, 100);
         $int('sms_deadline_day', 15, 120);
+        if (isset($in['sms_from_numbers'])) {
+            $nums = [];
+            foreach (preg_split('/[\s,;]+/', (string)$in['sms_from_numbers']) ?: [] as $n) {
+                $d = Telnyx::phone10($n);
+                if (strlen($d) === 10) {
+                    $nums[Telnyx::e164($d)] = true;
+                }
+            }
+            if ($nums) {
+                Db::setSetting('sms_from_numbers', implode(',', array_keys($nums)));
+            }
+        }
         Db::setSetting('sms_allow_fast', !empty($in['sms_allow_fast']) ? '1' : '0');
         $int('sms_tf_daily_max', 0, 2000);
         $int('sms_brake_pct', 1, 100);
@@ -468,8 +480,21 @@ final class Sms
         if ($capLeft <= 0) {
             return 'daily cap reached';
         }
-        if (($brake = self::spamBrake()) !== null) {
-            return $brake;
+        // multi-line (v1.25.0): numbers whose spam brake is off; each seller stays on one number (sms_threads.from_number)
+        $lines = [];
+        $braked = [];
+        foreach (Telnyx::numbers() as $n) {
+            if (($why = self::spamBrake($n)) === null) {
+                $lines[$n] = self::sentTodayFrom($n);
+            } else {
+                $braked[] = substr($n, -4) . ': ' . $why;
+            }
+        }
+        if (!$lines && Telnyx::$fake === null) {
+            return $braked ? implode(' · ', $braked) : 'no sending number (SMS page)';
+        }
+        if (!$lines) {
+            $lines[Telnyx::from() ?: '+10000000000'] = 0; // tests without numbers
         }
         $due = (int)Db::val("SELECT COUNT(*) FROM sms_threads WHERE state = 'active' AND next_at <= UTC_TIMESTAMP()");
         if ($due === 0) {
@@ -536,9 +561,13 @@ final class Sms
                     continue;
                 }
             }
+            $from = self::pickLine($t, $lines);
+            if ($from === null) {
+                continue; // this seller's number is braked: they wait for it
+            }
             $text = self::render($step, $t);
             try {
-                $res = Telnyx::send($t['phone'], $text);
+                $res = Telnyx::send($t['phone'], $text, $from);
             } catch (TelnyxError $e) {
                 // account-level problems (rate limit, outage, bad key, no balance) are not the number's fault: keep it queued
                 if ($e->status === 429 || $e->status >= 500 || $e->status === 0 || $e->status === 401 || $e->status === 402 || $e->telnyxCode === 'config') {
@@ -556,7 +585,7 @@ final class Sms
                     break;
                 }
                 Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, from_number, error, campaign_id, created_at) VALUES (?, 'outbound', ?, ?, 'error', ?, ?, ?, UTC_TIMESTAMP())",
-                    [$t['phone'], $text, $step, Telnyx::from(), mb_substr($e->telnyxCode . ' ' . $e->getMessage(), 0, 255), $t['campaign_id']]);
+                    [$t['phone'], $text, $step, $from, mb_substr($e->telnyxCode . ' ' . $e->getMessage(), 0, 255), $t['campaign_id']]);
                 if ($e->telnyxCode === '40300') {
                     self::optOut($t['phone'], 'Telnyx: recipient opted out (40300)');
                 }
@@ -565,7 +594,9 @@ final class Sms
                 continue;
             }
             Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, telnyx_id, from_number, campaign_id, created_at) VALUES (?, 'outbound', ?, ?, 'sent', ?, ?, ?, UTC_TIMESTAMP())",
-                [$t['phone'], $text, $step, $res['id'], Telnyx::from(), $t['campaign_id']]);
+                [$t['phone'], $text, $step, $res['id'], $from, $t['campaign_id']]);
+            Db::run('UPDATE sms_threads SET from_number = ? WHERE phone = ? AND from_number IS NULL', [$from, $t['phone']]);
+            $lines[$from]++;
             // imported threads (texted by the SMS app first) count from anchor_at, so their remaining follow-ups keep the spacing
             $anchor = ($t['anchor_at'] ?? null) ?: $t['first_sent_at'];
             $first = $anchor ? new \DateTimeImmutable($anchor, new \DateTimeZone('UTC')) : new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
@@ -613,9 +644,10 @@ final class Sms
         if (($h < 9 || $h >= 21) && !$talking) {
             throw new \InvalidArgumentException('Outside 9 a.m.-9 p.m. Detroit time you can only answer someone who texted in the last 24 hours.');
         }
-        $res = Telnyx::send($phone, $text);
+        $from = self::lineFor($phone);
+        $res = Telnyx::send($phone, $text, $from);
         Db::run("INSERT INTO sms_messages (phone, direction, body, status, telnyx_id, from_number, user_id, created_at) VALUES (?, 'outbound', ?, 'sent', ?, ?, ?, UTC_TIMESTAMP())",
-            [$phone, $text, $res['id'], Telnyx::from(), $user['id'] ?? null]);
+            [$phone, $text, $res['id'], $from, $user['id'] ?? null]);
         Db::run("INSERT INTO sms_threads (phone, workspace_id, step, state, stop_reason, last_out_at, created_at) VALUES (?, 1, 0, 'replied', 'manual', UTC_TIMESTAMP(), UTC_TIMESTAMP())
                  ON DUPLICATE KEY UPDATE last_out_at = UTC_TIMESTAMP(), unread = 0, next_at = IF(state = 'active', NULL, next_at),
                    stop_reason = IF(state = 'active', 'manual', stop_reason), state = IF(state = 'active', 'replied', state)", [$phone]);
@@ -790,7 +822,7 @@ final class Sms
         if (strlen($n) !== 10) {
             return false;
         }
-        foreach (explode(',', (string)Env::get('TELNYX_FROM_NUMBER', '')) as $mine) {
+        foreach (array_merge(Telnyx::numbers(), explode(',', (string)Env::get('TELNYX_FROM_NUMBER', ''))) as $mine) {
             if (Telnyx::phone10(trim($mine)) === $n) {
                 return true;
             }
@@ -818,6 +850,45 @@ final class Sms
         $word = strtoupper(trim((string)preg_replace('/[^A-Za-z ]/', '', (string)($d['payload']['text'] ?? ''))));
         return strlen($phone) === 10 && !in_array($word, array_merge(self::STOP_WORDS, self::START_WORDS), true)
             && self::ownsReply($phone, (string)($d['payload']['to'][0]['phone_number'] ?? ''));
+    }
+
+    /** Texts sent today from one of our numbers (Detroit day). */
+    public static function sentTodayFrom(string $from): int
+    {
+        return (int)Db::val("SELECT COUNT(*) FROM sms_messages WHERE direction = 'outbound' AND from_number = ? AND created_at >= ? AND status <> 'error'",
+            [$from, self::todayUtc()]);
+    }
+
+    /**
+     * The number a seller is texted from: the one they already got texts from (sticky, so replies stay in one
+     * conversation), or for a new seller the open line with the fewest texts today. Null when their number is braked.
+     *
+     * @param array<string,int> $lines open numbers => texts sent today
+     */
+    public static function pickLine(array $t, array $lines): ?string
+    {
+        $mine = (string)($t['from_number'] ?? '');
+        if ($mine !== '' && in_array($mine, Telnyx::numbers(), true)) {
+            return isset($lines[$mine]) ? $mine : null;
+        }
+        if (!$lines) {
+            return null;
+        }
+        asort($lines);
+        return (string)array_key_first($lines);
+    }
+
+    /** The number to answer a seller from: their thread's number, else the last one that texted them or they wrote to. */
+    public static function lineFor(string $phone10): string
+    {
+        $mine = Telnyx::numbers();
+        foreach ([(string)Db::val('SELECT from_number FROM sms_threads WHERE phone = ?', [$phone10]),
+                  (string)Db::val("SELECT from_number FROM sms_messages WHERE phone = ? AND from_number IS NOT NULL AND from_number <> '' ORDER BY id DESC LIMIT 1", [$phone10])] as $n) {
+            if ($n !== '' && in_array(Telnyx::e164($n), $mine, true)) {
+                return Telnyx::e164($n);
+            }
+        }
+        return Telnyx::from();
     }
 
     /** SQL: the number (column $col) was found by Tracerfy (a Tracerfy contact has it). */
@@ -864,10 +935,11 @@ final class Sms
      * 40002 "Blocked as spam", sending pauses sms_brake_minutes; a second brake the same day stops it until tomorrow.
      * Returns why sending is paused, or null.
      */
-    public static function spamBrake(): ?string
+    public static function spamBrake(?string $from = null): ?string
     {
         $today = self::now()->format('Y-m-d');
-        $state = json_decode((string)Db::setting('sms_brake', '{}'), true) ?: [];
+        $key = $from === null ? 'sms_brake' : 'sms_brake_' . Telnyx::phone10($from); // per number since v1.25.0
+        $state = json_decode((string)Db::setting($key, '{}'), true) ?: [];
         if (($state['day'] ?? '') !== $today) {
             $state = ['day' => $today, 'count' => 0, 'until' => 0];
         }
@@ -879,7 +951,8 @@ final class Sms
         }
         $r = Db::one("SELECT SUM(status IN ('delivered', 'failed')) AS done, SUM(status = 'failed' AND error LIKE '40002%') AS spam
                       FROM sms_messages WHERE direction = 'outbound' AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR
-                        AND created_at > ?", [gmdate('Y-m-d H:i:s', max((int)($state['released'] ?? 0), 0))]);
+                        AND created_at > ?" . ($from === null ? '' : ' AND from_number = ?'),
+            array_merge([gmdate('Y-m-d H:i:s', max((int)($state['released'] ?? 0), 0))], $from === null ? [] : [$from]));
         $done = (int)($r['done'] ?? 0);
         $spam = (int)($r['spam'] ?? 0);
         if ($done < (int)self::setting('sms_brake_min') || $spam * 100 < (int)self::setting('sms_brake_pct') * $done) {
@@ -889,13 +962,14 @@ final class Sms
         $mins = (int)self::setting('sms_brake_minutes');
         $state['until'] = time() + $mins * 60;
         $state['released'] = $state['until']; // after the pause, count only texts sent after it
-        Db::setSetting('sms_brake', (string)json_encode($state));
+        Db::setSetting($key, (string)json_encode($state));
+        $line = $from === null ? '' : ' on ' . $from;
         $pct = round($spam / $done * 100);
         if ($state['count'] >= 2) {
-            self::alert("SMS spam brake: $spam of the last hour's $done texts ($pct%) were blocked as spam again. Texting stopped until tomorrow; queued texts wait.", 'spam_brake_day');
+            self::alert("SMS spam brake$line: $spam of the last hour's $done texts ($pct%) were blocked as spam again. This number stops until tomorrow; its sellers wait.", 'spam_brake_day' . ($from === null ? '' : '_' . Telnyx::phone10($from)));
             return 'spam brake: stopped for today';
         }
-        self::alert("SMS spam brake: $spam of the last hour's $done texts ($pct%) were blocked as spam. Texting paused for $mins minutes, then it resumes on its own.", 'spam_brake');
+        self::alert("SMS spam brake$line: $spam of the last hour's $done texts ($pct%) were blocked as spam. This number pauses $mins minutes, then resumes on its own.", 'spam_brake' . ($from === null ? '' : '_' . Telnyx::phone10($from)));
         return "spam brake: paused $mins minutes";
     }
 

@@ -46,20 +46,38 @@ final class Telnyx
         return null;
     }
 
-    /** Sending numbers (comma separated in TELNYX_FROM_NUMBER; the first one for now). */
+    /**
+     * Sending numbers, E.164 (v1.25.0): the SMS page's list (setting sms_from_numbers, comma separated) or else
+     * TELNYX_FROM_NUMBER (comma separated). The first one is the main number (manual texts to new numbers, tests).
+     */
+    public static function numbers(): array
+    {
+        $raw = (string)Db::setting('sms_from_numbers', '');
+        if (trim($raw) === '') {
+            $raw = (string)Env::get('TELNYX_FROM_NUMBER', '');
+        }
+        $out = [];
+        foreach (explode(',', $raw) as $n) {
+            $d = self::phone10(trim($n));
+            if (strlen($d) === 10) {
+                $out[self::e164($d)] = true;
+            }
+        }
+        return array_keys($out);
+    }
+
     public static function from(): string
     {
-        $all = array_values(array_filter(array_map('trim', explode(',', (string)Env::get('TELNYX_FROM_NUMBER', '')))));
-        return $all[0] ?? '';
+        return self::numbers()[0] ?? '';
     }
 
     /**
      * Sends one SMS. Returns ['id' => Telnyx message id] or throws TelnyxError (with ->status and ->code).
      * $to is 10 US digits or E.164.
      */
-    public static function send(string $to, string $text): array
+    public static function send(string $to, string $text, ?string $from = null): array
     {
-        $payload = ['from' => self::from(), 'to' => self::e164($to), 'text' => $text];
+        $payload = ['from' => $from ?: self::from(), 'to' => self::e164($to), 'text' => $text];
         $profile = (string)Env::get('TELNYX_MESSAGING_PROFILE_ID', '');
         if ($profile !== '') {
             $payload['messaging_profile_id'] = $profile;

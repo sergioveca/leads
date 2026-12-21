@@ -137,6 +137,17 @@ Follow-ups count toward the budget. The ones not sent stay due and go first the 
 
 Turning it off restores the earlier behavior: use the whole window at the normal or fast pause.
 
+## Multi-line (v1.25.0)
+
+Home Detroit texts from three numbers, all on the HomeDetroit_ACQ messaging profile and its 10DLC campaign (added
+Dec 21, 2026): +13135145008 (main), +13139086075, +13139085226. The list is on `/sms` ("Sending numbers", setting
+`sms_from_numbers`; empty = TELNYX_FROM_NUMBER). Each seller stays on one number (`sms_threads.from_number`, migration
+034 backfilled the number that last texted them), so a conversation never jumps numbers; new sellers go to the open
+number with the fewest texts today (`Sms::pickLine`); manual replies go from the seller's number (`Sms::lineFor`).
+Each number has its own spam brake (`Sms::spamBrake($number)`): a braked number's sellers wait, the others keep
+going. Total volume is unchanged (goal pacing and the global pause between texts): more numbers split the volume,
+they don't add to it and are not rotated to get around carrier filters.
+
 ## Spam safeguards (v1.24.0)
 
 After the Dec 16-18, 2026 carrier spam blocks (Telnyx 40002; Dec 18: 60% of a bulk first-text day failed), all on `/sms`:
