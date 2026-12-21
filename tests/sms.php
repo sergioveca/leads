@@ -608,7 +608,11 @@ check($j['status'] === 'done' && (int)$j['matched'] === 1 && (int)$j['mobiles'] 
     && (int)$ph['3135558101'] === 0 && (int)$ph['3135558103'] === 1 && (int)$ph['3135558104'] === 0 && count($ph) === 4
     && (int)Db::val("SELECT tf_matched FROM properties WHERE parcel_id = 'S-T1.'") === 1 && (int)Db::val("SELECT tf_matched FROM properties WHERE parcel_id = 'S-T2.'") === 0,
     'tracerfy import: owner and phones stored, DNC number stays blocked, scrubbed mobile clean, 2 textable mobiles, $0.06: ' . json_encode($j['message']));
+Db::setSetting('sms_tf_enabled', '1');
 check(in_array('S-T1.', array_column(\Leads\SmsPlanner::tracedLeads(), 'parcel_id'), true), 'tracerfy: the new mobile goes to the planner as an already-traced lead');
+Db::setSetting('sms_tf_enabled', '0');
+check(!in_array('S-T1.', array_column(\Leads\SmsPlanner::tracedLeads(), 'parcel_id'), true), 'Tracerfy numbers off: the planner leaves them out');
+Db::setSetting('sms_tf_enabled', '1');
 check(Tracerfy::candidates() === Tracerfy::candidates() && !in_array('S-T2.', array_column(Db::all('SELECT p.parcel_id FROM properties p WHERE ' . Tracerfy::where()[0], Tracerfy::where()[1]), 'parcel_id'), true),
     'tracerfy: a lead is never sent to Tracerfy twice');
 // Claude access: a spending key approves traces only for the exact quoted cost and under the daily cap

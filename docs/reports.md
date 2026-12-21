@@ -15,7 +15,7 @@ attachment, "Seller Leads Detail".
 - **Steps:** Reports › open the week › untick what isn't billable › check the invoice number (the next INV-nnnnnn is
   filled in) and issue date › **Freeze for invoice** › **Save as PDF** (the browser's print dialog) › **Email** (opens
   your mail app addressed to Home Detroit with subject and body; attach the PDF).
-- **Invoice page (v1.26, migration 035):** page 1 of the PDF is the invoice itself, in INV-000001's layout (Vecanet logo
+- **Invoice page (v1.26, migration 036):** page 1 of the PDF is the invoice itself, in INV-000001's layout (Vecanet logo
   `public/assets/vecanet-logo.png`, from, invoice #, issue date, customer, due date, description, one line "Seller leads –
   Podio delivery (dates)" qty × rate, subtotal, total, how to pay); the Seller Leads Detail follows on the next pages. So
   no Melio is needed. From, bill to, how to pay and due days (2) are under Reports › Invoice details (settings `inv_*`,
