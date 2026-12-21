@@ -7,10 +7,19 @@ namespace Leads;
  * Weekly "Seller Leads Detail" for Home Detroit's invoices (docs/reports.md): every Seller Lead in their Podio whose
  * Lead Source is ours (PODIO_LEAD_SOURCE, "4Return - County Leads APP"), created Monday–Sunday (Detroit time), at
  * $ rate_hd_lead each. Read live from Podio (so leads typed in by hand count too) until it is frozen for an invoice;
- * a frozen week never changes. The page prints to PDF.
+ * a frozen week never changes. The page prints to PDF: page 1 is the invoice (Vecanet LLC → Home Detroit, layout of
+ * INV-000001, v1.26), then the line-item detail.
  */
 final class LeadReport
 {
+    /** Invoice page settings (Reports tab › Invoice details), defaults from INV-000001. */
+    public const INVOICE_DEFAULTS = [
+        'inv_from' => "Vecanet LLC\n1638 Plunkett St\nHollywood, FL 33020\n(786) 767-6771\nceo@vecanet.com",
+        'inv_to' => "Home Detroit\ninfo@homedetroit.com",
+        'inv_due_days' => '2',
+        'inv_pay' => 'Pay by ACH bank transfer or check payable to Vecanet LLC. Questions: ceo@vecanet.com',
+    ];
+
     /** Test hook: replaces the Podio read (returns raw Podio items). */
     public static ?\Closure $fake = null;
 
@@ -178,6 +187,43 @@ final class LeadReport
         return $rows;
     }
 
+    public static function invoiceSetting(string $k): string
+    {
+        return (string)Db::setting($k, self::INVOICE_DEFAULTS[$k] ?? '');
+    }
+
+    public static function saveInvoiceSettings(array $in): void
+    {
+        foreach (array_keys(self::INVOICE_DEFAULTS) as $k) {
+            if (!isset($in[$k])) {
+                continue;
+            }
+            $v = trim(str_replace("\r", '', (string)$in[$k]));
+            if ($k === 'inv_due_days') {
+                $v = (string)max(0, min(90, (int)$v));
+            }
+            Db::setSetting($k, mb_substr($v, 0, 1000));
+        }
+    }
+
+    /** The next invoice number after the highest INV-nnnnnn frozen or recorded so far ("INV-000003"). */
+    public static function nextInvoice(): string
+    {
+        $max = 0;
+        foreach (Db::all('SELECT invoice FROM lead_reports WHERE invoice IS NOT NULL UNION SELECT invoice FROM billed_leads WHERE invoice IS NOT NULL') as $r) {
+            if (preg_match('/(\d+)\s*$/', (string)$r['invoice'], $m)) {
+                $max = max($max, (int)$m[1]);
+            }
+        }
+        return 'INV-' . str_pad((string)($max + 1), 6, '0', STR_PAD_LEFT);
+    }
+
+    /** Due date: issue date + inv_due_days (INV-000001: issued Dec 8, due Dec 10). */
+    public static function dueOn(string $issued): string
+    {
+        return (new \DateTimeImmutable($issued))->modify('+' . (int)self::invoiceSetting('inv_due_days') . ' days')->format('Y-m-d');
+    }
+
     public static function frozen(string $week): ?array
     {
         $r = Db::one('SELECT * FROM lead_reports WHERE workspace_id = 1 AND week_start = ?', [$week]);
@@ -188,13 +234,14 @@ final class LeadReport
     }
 
     /** Freezes the ticked leads of a week for an invoice. Replaces an earlier freeze of the same week. */
-    public static function freeze(string $week, array $rows, string $invoice, ?int $userId): array
+    public static function freeze(string $week, array $rows, string $invoice, ?int $userId, ?string $issued = null): array
     {
         $rate = (float)Costs::setting('rate_hd_lead');
-        Db::run('INSERT INTO lead_reports (workspace_id, week_start, invoice, rate, leads, total, `rows`, created_by, created_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
-                 ON DUPLICATE KEY UPDATE invoice = VALUES(invoice), rate = VALUES(rate), leads = VALUES(leads), total = VALUES(total), `rows` = VALUES(`rows`),
-                   created_by = VALUES(created_by), created_at = UTC_TIMESTAMP()',
-            [$week, mb_substr(trim($invoice), 0, 40) ?: null, $rate, count($rows), count($rows) * $rate, json_encode(array_values($rows)), $userId]);
+        $issued = $issued && preg_match('/^\d{4}-\d{2}-\d{2}$/', $issued) ? $issued : (new \DateTimeImmutable('now', new \DateTimeZone(Costs::TZ)))->format('Y-m-d');
+        Db::run('INSERT INTO lead_reports (workspace_id, week_start, invoice, issued_on, due_on, rate, leads, total, `rows`, created_by, created_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE invoice = VALUES(invoice), issued_on = VALUES(issued_on), due_on = VALUES(due_on), rate = VALUES(rate), leads = VALUES(leads),
+                   total = VALUES(total), `rows` = VALUES(`rows`), created_by = VALUES(created_by), created_at = UTC_TIMESTAMP()',
+            [$week, mb_substr(trim($invoice), 0, 40) ?: null, $issued, self::dueOn($issued), $rate, count($rows), count($rows) * $rate, json_encode(array_values($rows)), $userId]);
         // these leads are billed: later weekly reports show them as billed and leave them unticked
         Db::run('DELETE FROM billed_leads WHERE week_start = ?', [$week]);
         foreach ($rows as $r) {

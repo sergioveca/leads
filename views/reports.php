@@ -1,15 +1,16 @@
 <?php
-/** @var array $periods @var string $period @var string $from @var string $to @var array $sum @var array $costs @var array $weeks @var array $prices @var array $invoices */
+/** @var array $periods @var string $period @var string $from @var string $to @var array $sum @var array $costs @var array $weeks @var array $prices @var array $invoices @var array $inv */
 $usd = static fn(float $v, int $dec = 2): string => ($v < 0 ? '−$' : '$') . number_format(abs($v), $dec);
 $cols = array_merge(array_values($sum['clients']), [$sum['shared'], $sum['total']]);
 ?>
 <h1>Reports</h1>
 
 <div class="card">
-  <h2 style="margin-top:0">Weekly lead reports <span class="mute small">Home Detroit · attach the PDF to the Melio invoice</span></h2>
+  <h2 style="margin-top:0">Weekly lead reports <span class="mute small">Home Detroit · invoice + line-item detail in one PDF</span></h2>
   <p class="mute small">Every Seller Lead 4Return added to Home Detroit's Podio (our Podio login or Lead Source “4Return - County Leads APP”), created Monday–Sunday (Detroit time),
-    at <?= e($usd((float)$prices['rate_hd_lead'])) ?> each. Open a week, untick anything not billable, add the invoice number, and click
-    <b>Freeze for invoice</b>: a frozen week never changes. Then <b>Save as PDF</b>.</p>
+    at <?= e($usd((float)$prices['rate_hd_lead'])) ?> each. Open a week, untick anything not billable, check the invoice number (the next one is filled in)
+    and issue date, and click <b>Freeze for invoice</b>: a frozen week never changes. Then <b>Save as PDF</b> (page 1 is the invoice, then the detail) and
+    <b>Email</b> it to Home Detroit.</p>
   <table>
     <tr><th>Week</th><th>Status</th><th class="right">Leads</th><th class="right">Total</th><th></th></tr>
     <?php foreach ($weeks as $w): $f = $w['frozen']; ?>
@@ -40,6 +41,17 @@ $cols = array_merge(array_values($sum['clients']), [$sum['shared'], $sum['total'
     <label>Leads added from<input type="date" name="from" required></label><label>to<input type="date" name="to" required></label>
     <button class="secondary">Record past invoice from Podio</button>
   </form>
+  <details style="margin-top:10px">
+    <summary><b>Invoice details</b> <span class="mute small">who it's from, bill to, due date, how to pay</span></summary>
+    <form method="post" action="/reports/invoice/settings" class="filters" style="align-items:flex-start;margin-top:8px">
+      <?= csrf_field() ?>
+      <label>From (first line in bold)<textarea name="inv_from" rows="5" style="width:220px"><?= e($inv['inv_from']) ?></textarea></label>
+      <label>Bill to (name, then email)<textarea name="inv_to" rows="5" style="width:220px"><?= e($inv['inv_to']) ?></textarea></label>
+      <label>How to pay<textarea name="inv_pay" rows="5" style="width:300px"><?= e($inv['inv_pay']) ?></textarea></label>
+      <label>Due (days after issue)<input type="number" name="inv_due_days" min="0" max="90" value="<?= e($inv['inv_due_days']) ?>" style="width:70px"></label>
+      <button class="secondary">Save invoice details</button>
+    </form>
+  </details>
 </div>
 
 <div class="card">

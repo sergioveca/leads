@@ -519,8 +519,15 @@ check(\Leads\LeadReport::monday('2026-12-10') === '2026-12-07' && \Leads\LeadRep
 $rows = \Leads\LeadReport::fromPodio('2026-12-07');
 check(count($rows) === 3 && $rows[1]['seller'] === 'Ann Seller' && $rows[1]['status'] === 'Add to Followup' && str_starts_with($rows[1]['address'], '13383 Wade St')
     && $rows[0]['podio'] === 6600, 'lead report: the Detroit Monday-Sunday week, seller, address and status from Podio');
-$f = \Leads\LeadReport::freeze('2026-12-07', array_slice($rows, 0, 2), 'INV-000002', null);
+check(\Leads\LeadReport::nextInvoice() === 'INV-000001', 'first invoice number: INV-000001');
+$f = \Leads\LeadReport::freeze('2026-12-07', array_slice($rows, 0, 2), 'INV-000002', null, '2026-12-14');
 check((int)$f['leads'] === 2 && (float)$f['total'] === 24.0 && $f['invoice'] === 'INV-000002' && count($f['rows']) === 2, 'freeze: the ticked leads, $12 each, with the invoice number');
+check($f['issued_on'] === '2026-12-14' && $f['due_on'] === '2026-12-16' && \Leads\LeadReport::nextInvoice() === 'INV-000003',
+    'invoice: issue date kept, due 2 days later, next number follows the highest one: ' . json_encode([$f['issued_on'], $f['due_on'], \Leads\LeadReport::nextInvoice()]));
+\Leads\LeadReport::saveInvoiceSettings(['inv_due_days' => '7', 'inv_to' => "Home Detroit\r\nDavid <x>\r\ninfo@homedetroit.com"]);
+check(\Leads\LeadReport::dueOn('2026-12-21') === '2026-12-28' && \Leads\LeadReport::invoiceSetting('inv_to') === "Home Detroit\nDavid <x>\ninfo@homedetroit.com"
+    && str_starts_with(\Leads\LeadReport::invoiceSetting('inv_from'), 'Vecanet LLC'), 'invoice details saved; defaults from INV-000001 kept');
+\Leads\LeadReport::saveInvoiceSettings(['inv_due_days' => '2']);
 $rec = \Leads\LeadReport::recordInvoice('2026-12-01', '2026-12-07', 'INV-000001');
 $again = \Leads\LeadReport::fromPodio('2026-12-07');
 check(count($rec) === 1 && $rec[0]['podio'] === 6600 && $again[0]['billed'] === 'INV-000001' && $again[1]['billed'] === null
