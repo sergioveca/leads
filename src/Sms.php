@@ -60,6 +60,12 @@ final class Sms
         'sms_new_share' => '67',         // share of today's texts that are first texts (rest follow-ups), mixed all day
         'sms_fu_daily_max' => '500',     // follow-ups a day at most (behind on the goal: follow-ups before new traces)
         'sms_pace_max' => '180',         // longest pause between two texts when pacing, in seconds
+        // spam safeguards (v1.24.0, after the Dec 16-18 carrier spam blocks)
+        'sms_allow_fast' => '1',         // 0 = the planner never switches to the fast pause (no catch-up bursts)
+        'sms_tf_daily_max' => '75',      // first texts a day to numbers found by Tracerfy (they get blocked more in bulk); 0 = none
+        'sms_brake_pct' => '10',         // spam brake: pause when this % of the last hour's finished texts were spam-blocked (40002)
+        'sms_brake_min' => '20',         // ... out of at least this many finished texts in that hour
+        'sms_brake_minutes' => '120',    // first brake of the day pauses this long; a second one stops texting until tomorrow
     ];
 
     public const STOP_WORDS = ['STOP', 'STOPALL', 'STOP ALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REMOVE', 'OPTOUT', 'OPT OUT', 'REVOKE'];
@@ -137,6 +143,11 @@ final class Sms
         $int('sms_fu_daily_max', 0, 2000);
         $int('sms_new_share', 0, 100);
         $int('sms_deadline_day', 15, 120);
+        Db::setSetting('sms_allow_fast', !empty($in['sms_allow_fast']) ? '1' : '0');
+        $int('sms_tf_daily_max', 0, 2000);
+        $int('sms_brake_pct', 1, 100);
+        $int('sms_brake_min', 5, 500);
+        $int('sms_brake_minutes', 15, 480);
         $fu = array_values(array_filter(array_map('intval', preg_split('/[^\d]+/', (string)($in['sms_followup_days'] ?? '')) ?: []), static fn($d) => $d > 0 && $d <= 90));
         sort($fu);
         Db::setSetting('sms_followup_days', implode(',', array_slice(array_unique($fu), 0, 3)));
@@ -457,6 +468,9 @@ final class Sms
         if ($capLeft <= 0) {
             return 'daily cap reached';
         }
+        if (($brake = self::spamBrake()) !== null) {
+            return $brake;
+        }
         $due = (int)Db::val("SELECT COUNT(*) FROM sms_threads WHERE state = 'active' AND next_at <= UTC_TIMESTAMP()");
         if ($due === 0) {
             return 'nothing due';
@@ -482,6 +496,7 @@ final class Sms
         $base = "SELECT t.* FROM sms_threads t LEFT JOIN properties p ON p.parcel_id = t.parcel_id
                  WHERE t.state = 'active' AND t.next_at <= UTC_TIMESTAMP()";
         $newQ = Db::all("$base AND t.step = 0 ORDER BY " . self::tierSql() . ", p.score DESC, t.next_at, t.phone LIMIT " . (int)$quota);
+        $newQ = self::capTracerfy($newQ);
         $fuQ = Db::all("$base AND t.step > 0 ORDER BY t.next_at, " . self::sendOrderSql($y) . ", t.phone LIMIT " . (int)$quota);
         [$newSent, $fuSent] = self::sentTodaySplit();
         $threads = self::mixOrder($newQ, $fuQ, $newSent, $fuSent, max(0, min(100, (int)self::setting('sms_new_share'))) / 100, $quota);
@@ -803,6 +818,85 @@ final class Sms
         $word = strtoupper(trim((string)preg_replace('/[^A-Za-z ]/', '', (string)($d['payload']['text'] ?? ''))));
         return strlen($phone) === 10 && !in_array($word, array_merge(self::STOP_WORDS, self::START_WORDS), true)
             && self::ownsReply($phone, (string)($d['payload']['to'][0]['phone_number'] ?? ''));
+    }
+
+    /** SQL: the number (column $col) was found by Tracerfy (a Tracerfy contact has it). */
+    public static function tracerfySql(string $col): string
+    {
+        return "EXISTS (SELECT 1 FROM phones tph JOIN contacts tc ON tc.id = tph.contact_id WHERE tph.number = $col AND tc.contact_type = 'tracerfy')";
+    }
+
+    /** First texts to Tracerfy numbers sent today (Detroit day). */
+    public static function tracerfySentToday(): int
+    {
+        return (int)Db::val("SELECT COUNT(*) FROM sms_messages m WHERE m.direction = 'outbound' AND m.step = 0 AND m.status <> 'error' AND m.created_at >= ? AND "
+            . self::tracerfySql('m.phone'), [self::todayUtc()]);
+    }
+
+    /**
+     * Drops Tracerfy numbers from a run's first texts once today's sms_tf_daily_max is reached, so they go out a few a
+     * day mixed with DealMachine numbers instead of in bulk (Dec 18: 60% delivered in bulk vs 87% in small batches).
+     */
+    public static function capTracerfy(array $threads): array
+    {
+        if (!$threads) {
+            return $threads;
+        }
+        $phones = array_column($threads, 'phone');
+        $tf = array_flip(array_column(Db::all('SELECT DISTINCT tph.number FROM phones tph JOIN contacts tc ON tc.id = tph.contact_id
+            WHERE tc.contact_type = \'tracerfy\' AND tph.number IN (' . implode(',', array_fill(0, count($phones), '?')) . ')', $phones), 'number'));
+        $left = max(0, (int)self::setting('sms_tf_daily_max') - self::tracerfySentToday());
+        $out = [];
+        foreach ($threads as $t) {
+            if (isset($tf[$t['phone']])) {
+                if ($left <= 0) {
+                    continue;
+                }
+                $left--;
+            }
+            $out[] = $t;
+        }
+        return $out;
+    }
+
+    /**
+     * Spam brake: when sms_brake_pct % or more of the last hour's finished texts (at least sms_brake_min) came back
+     * 40002 "Blocked as spam", sending pauses sms_brake_minutes; a second brake the same day stops it until tomorrow.
+     * Returns why sending is paused, or null.
+     */
+    public static function spamBrake(): ?string
+    {
+        $today = self::now()->format('Y-m-d');
+        $state = json_decode((string)Db::setting('sms_brake', '{}'), true) ?: [];
+        if (($state['day'] ?? '') !== $today) {
+            $state = ['day' => $today, 'count' => 0, 'until' => 0];
+        }
+        if ((int)$state['count'] >= 2) {
+            return 'spam brake: stopped for today (carriers blocking texts as spam)';
+        }
+        if ((int)$state['until'] > time()) {
+            return 'spam brake: paused until ' . self::now()->setTimestamp((int)$state['until'])->format('g:i a');
+        }
+        $r = Db::one("SELECT SUM(status IN ('delivered', 'failed')) AS done, SUM(status = 'failed' AND error LIKE '40002%') AS spam
+                      FROM sms_messages WHERE direction = 'outbound' AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR
+                        AND created_at > ?", [gmdate('Y-m-d H:i:s', max((int)($state['released'] ?? 0), 0))]);
+        $done = (int)($r['done'] ?? 0);
+        $spam = (int)($r['spam'] ?? 0);
+        if ($done < (int)self::setting('sms_brake_min') || $spam * 100 < (int)self::setting('sms_brake_pct') * $done) {
+            return null;
+        }
+        $state['count'] = (int)$state['count'] + 1;
+        $mins = (int)self::setting('sms_brake_minutes');
+        $state['until'] = time() + $mins * 60;
+        $state['released'] = $state['until']; // after the pause, count only texts sent after it
+        Db::setSetting('sms_brake', (string)json_encode($state));
+        $pct = round($spam / $done * 100);
+        if ($state['count'] >= 2) {
+            self::alert("SMS spam brake: $spam of the last hour's $done texts ($pct%) were blocked as spam again. Texting stopped until tomorrow; queued texts wait.", 'spam_brake_day');
+            return 'spam brake: stopped for today';
+        }
+        self::alert("SMS spam brake: $spam of the last hour's $done texts ($pct%) were blocked as spam. Texting paused for $mins minutes, then it resumes on its own.", 'spam_brake');
+        return "spam brake: paused $mins minutes";
     }
 
     /**

@@ -166,6 +166,14 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
         <p class="filters"><label>Fast pause when behind: from<input type="number" name="sms_fast_gap_min" min="0" max="120" value="<?= e($settings['sms_fast_gap_min']) ?>" style="width:70px"></label>
           <label>to<input type="number" name="sms_fast_gap_max" min="0" max="300" value="<?= e($settings['sms_fast_gap_max']) ?>" style="width:70px"></label>
           <span class="mute small">The planner uses it for the rest of the day only when the normal pause can't reach the goal.</span></p>
+        <p><label><input type="checkbox" name="sms_allow_fast" value="1" <?= $settings['sms_allow_fast'] === '1' ? 'checked' : '' ?>> Allow the fast pause</label>
+          <span class="mute small">Off = no catch-up bursts when behind on the goal (bursts get texts blocked as spam).</span></p>
+        <p class="filters"><label>Tracerfy first texts a day<input type="number" name="sms_tf_daily_max" min="0" max="2000" value="<?= e($settings['sms_tf_daily_max']) ?>" style="width:80px"></label>
+          <span class="mute small">Numbers found by Tracerfy go out a few a day, mixed in.</span></p>
+        <p class="filters"><label>Spam brake at<input type="number" name="sms_brake_pct" min="1" max="100" value="<?= e($settings['sms_brake_pct']) ?>" style="width:60px">%</label>
+          <label>of at least<input type="number" name="sms_brake_min" min="5" max="500" value="<?= e($settings['sms_brake_min']) ?>" style="width:70px"> texts in an hour, pause</label>
+          <label><input type="number" name="sms_brake_minutes" min="15" max="480" value="<?= e($settings['sms_brake_minutes']) ?>" style="width:70px"> min</label>
+          <span class="mute small">A second brake the same day stops texting until tomorrow. Alerts go to Core Alerts.</span></p>
         <p class="mute small">T-Mobile allows the whole Vecanet 10DLC brand 2,000 texts a day (every client and number together).</p>
         <p class="filters"><label>Follow-ups after (days)<input type="text" name="sms_followup_days" value="<?= e($settings['sms_followup_days']) ?>" style="width:90px"></label>
           <span class="mute small">Up to 3. Any reply, STOP, failed delivery, DNC, Podio push or dead lead ends them.</span></p>

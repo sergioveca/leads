@@ -546,7 +546,7 @@ final class SmsPlanner
             $goalLeft = $need / $share;
         }
         $plan = self::solve($goalLeft, self::capacity('normal', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh, $freshTraceMax);
-        if ($plan['expected'] < $goalLeft - 0.01) {
+        if ($plan['expected'] < $goalLeft - 0.01 && Sms::setting('sms_allow_fast') === '1') {
             $fast = self::solve($goalLeft, self::capacity('fast', $now), $y, $due, $tracedNumbers, $pendingNumbers, $traceMax, $fresh, $freshTraceMax);
             if ($fast['expected'] > $plan['expected'] + 0.01) {
                 [$plan, $pace] = [$fast, 'fast'];

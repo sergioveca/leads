@@ -246,6 +246,40 @@ $t77 = Db::one("SELECT * FROM sms_threads WHERE phone = '3135559077'");
 check($rt && (int)$t77['step'] === 1 && $t77['state'] === 'active' && $t77['next_at'] > gmdate('Y-m-d H:i:s', time() + 2 * 86400), '40002 once: same step again in a few days');
 Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, error, created_at) VALUES ('3135559077', 'outbound', 'x', 1, 'failed', '40002 Blocked as spam - temporary', UTC_TIMESTAMP())");
 check(!Sms::retrySpamBlock('3135559077', 1), '40002 twice: no more retries (the thread stops)');
+// Tracerfy cap: only sms_tf_daily_max first texts a day to Tracerfy numbers
+Db::run("INSERT INTO contacts (parcel_id, dm_person_id, full_name, contact_type, created_at) VALUES ('TF-1.', 'tf', 'Tf Owner', 'tracerfy', UTC_TIMESTAMP())");
+$tfc = (int)Db::pdo()->lastInsertId();
+Db::run("INSERT INTO phones (contact_id, number, phone_type, is_dnc) VALUES (?, '3135559081', 'wireless', 0), (?, '3135559082', 'wireless', 0)", [$tfc, $tfc]);
+Db::setSetting('sms_tf_daily_max', '1');
+$capped = Sms::capTracerfy([['phone' => '3135559081'], ['phone' => '3135559099'], ['phone' => '3135559082']]);
+check(array_column($capped, 'phone') === ['3135559081', '3135559099'], 'Tracerfy cap: 1 Tracerfy number a day, other numbers untouched');
+Db::setSetting('sms_tf_daily_max', '0');
+check(array_column(Sms::capTracerfy([['phone' => '3135559081'], ['phone' => '3135559099']]), 'phone') === ['3135559099'], 'Tracerfy cap 0: no Tracerfy numbers');
+Db::run("DELETE FROM settings WHERE `key` = 'sms_tf_daily_max'");
+Db::run("DELETE FROM phones WHERE contact_id = ?", [$tfc]);
+Db::run("DELETE FROM contacts WHERE id = ?", [$tfc]);
+// spam brake: 10%+ of the last hour's (20+) finished texts spam-blocked = pause, a second brake = stop for the day
+Db::run("DELETE FROM settings WHERE `key` IN ('sms_brake', 'sms_alert_spam_brake', 'sms_alert_spam_brake_day')");
+Db::run('UPDATE sms_messages SET created_at = created_at - INTERVAL 3 HOUR'); // only this test's texts in the last hour (put back below)
+for ($i = 0; $i < 18; $i++) {
+    Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, created_at) VALUES ('3135558800', 'outbound', 'x', 0, 'delivered', UTC_TIMESTAMP() - INTERVAL 5 MINUTE)");
+}
+Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, error, created_at) VALUES ('3135558801', 'outbound', 'x', 0, 'failed', '40002 Blocked as spam - temporary', UTC_TIMESTAMP() - INTERVAL 5 MINUTE)");
+check(Sms::spamBrake() === null, 'spam brake: under 20 finished texts, no brake');
+Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, error, created_at) VALUES ('3135558802', 'outbound', 'x', 0, 'failed', '40002 Blocked as spam - temporary', UTC_TIMESTAMP() - INTERVAL 5 MINUTE)");
+$b1 = Sms::spamBrake();
+check(str_starts_with((string)$b1, 'spam brake: paused') && str_starts_with((string)Sms::spamBrake(), 'spam brake: paused until'), 'spam brake: 2 of 20 (10%) pauses sending: ' . $b1);
+$st = json_decode((string)Db::setting('sms_brake'), true);
+$st['until'] = time() - 1;
+$st['released'] = time() - 60; // the pause ended after these texts were sent
+Db::setSetting('sms_brake', (string)json_encode($st));
+check(Sms::spamBrake() === null, 'spam brake: after the pause only newer texts count');
+$st['released'] = 0;
+Db::setSetting('sms_brake', (string)json_encode($st));
+check(Sms::spamBrake() === 'spam brake: stopped for today' && Sms::spamBrake() === 'spam brake: stopped for today (carriers blocking texts as spam)', 'spam brake: a second brake stops texting for the day');
+Db::run("DELETE FROM sms_messages WHERE phone LIKE '31355588%'");
+Db::run('UPDATE sms_messages SET created_at = created_at + INTERVAL 3 HOUR');
+Db::run("DELETE FROM settings WHERE `key` IN ('sms_brake', 'sms_alert_spam_brake', 'sms_alert_spam_brake_day')");
 
 // forwarding
 Env::set('TELNYX_FORWARD_URL', 'http://127.0.0.1:9/webhooks/telnyx');
