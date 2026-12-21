@@ -170,6 +170,8 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
           <span class="mute small">All on the HomeDetroit_ACQ profile and 10DLC campaign. Each seller stays on one number; new sellers go to the number with the fewest texts today; each number has its own spam brake. Same total volume.</span></p>
         <p><label><input type="checkbox" name="sms_allow_fast" value="1" <?= $settings['sms_allow_fast'] === '1' ? 'checked' : '' ?>> Allow the fast pause</label>
           <span class="mute small">Off = no catch-up bursts when behind on the goal (bursts get texts blocked as spam).</span></p>
+        <p><label><input type="checkbox" name="sms_one_per_lead" value="1" <?= $settings['sms_one_per_lead'] === '1' ? 'checked' : '' ?>> One number per seller</label>
+          <span class="mute small">First texts go to one number of a lead at a time; its other numbers wait <?= \Leads\Sms::ONE_PER_LEAD_DAYS ?> days (the same text to several numbers gets blocked).</span></p>
         <p><label><input type="checkbox" name="sms_first_enabled" value="1" <?= $settings['sms_first_enabled'] === '1' ? 'checked' : '' ?>> Send first texts</label>
           <span class="mute small">Off = follow-ups only; new sellers wait in the queue and no credits go to new traces.</span></p>
         <p><label><input type="checkbox" name="sms_tf_enabled" value="1" <?= $settings['sms_tf_enabled'] === '1' ? 'checked' : '' ?>> Text Tracerfy numbers</label>

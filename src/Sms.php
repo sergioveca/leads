@@ -57,6 +57,7 @@ final class Sms
         'sms_goal_pacing' => '1',        // goal pacing: a daily text budget from the goal, spread evenly over the window
         'sms_goal_margin' => '20',       // % over the goal the budget aims for (replies keep coming after the texts)
         'sms_fresh_goal_pct' => '150',   // a newly published list is being worked: aim for up to this % of the goal
+        'sms_one_per_lead' => '1',       // 1 = first texts go to one number per lead at a time (others wait 3 days)
         'sms_first_enabled' => '1',      // 0 = follow-ups only: no first texts (they wait in the queue), no new traces
         'sms_new_share' => '67',         // share of today's texts that are first texts (rest follow-ups), mixed all day
         'sms_fu_daily_max' => '500',     // follow-ups a day at most (behind on the goal: follow-ups before new traces)
@@ -160,6 +161,7 @@ final class Sms
         }
         Db::setSetting('sms_allow_fast', !empty($in['sms_allow_fast']) ? '1' : '0');
         Db::setSetting('sms_tf_enabled', !empty($in['sms_tf_enabled']) ? '1' : '0');
+        Db::setSetting('sms_one_per_lead', !empty($in['sms_one_per_lead']) ? '1' : '0');
         Db::setSetting('sms_first_enabled', !empty($in['sms_first_enabled']) ? '1' : '0');
         Db::setSetting('sms_brake_on', !empty($in['sms_brake_on']) ? '1' : '0');
         $int('sms_tf_daily_max', 0, 2000);
@@ -529,8 +531,9 @@ final class Sms
         if (self::setting('sms_tf_enabled') === '0') {
             $base .= ' AND NOT ' . self::tracerfySql('t.phone'); // Tracerfy numbers off: they wait in the queue
         }
-        $newQ = Db::all("$base AND t.step = 0 ORDER BY " . self::tierSql() . ", p.score DESC, t.next_at, t.phone LIMIT " . (int)$quota);
-        $newQ = self::setting('sms_first_enabled') === '0' ? [] : self::capTracerfy($newQ); // follow-ups only
+        $one = self::setting('sms_one_per_lead') === '1' ? self::onePerLeadSql() : '';
+        $newQ = Db::all("$base AND t.step = 0$one ORDER BY " . self::tierSql() . ", p.score DESC, t.next_at, t.phone LIMIT " . (int)$quota);
+        $newQ = self::setting('sms_first_enabled') === '0' ? [] : self::capTracerfy($one !== '' ? self::firstPerLead($newQ) : $newQ); // follow-ups only
         $fuQ = Db::all("$base AND t.step > 0 ORDER BY t.next_at, " . self::sendOrderSql($y) . ", t.phone LIMIT " . (int)$quota);
         [$newSent, $fuSent] = self::sentTodaySplit();
         $threads = self::mixOrder($newQ, $fuQ, $newSent, $fuSent, max(0, min(100, (int)self::setting('sms_new_share'))) / 100, $quota);
@@ -944,6 +947,36 @@ final class Sms
      * 40002 "Blocked as spam", sending pauses sms_brake_minutes; a second brake the same day stops it until tomorrow.
      * Returns why sending is paused, or null.
      */
+    /**
+     * One number per seller (v1.27.0): the old SMS app texted one number per lead and delivered 96%+; Leads texted every
+     * number of a lead within minutes (the same text to 2-3 numbers), which carriers block. A first text waits while
+     * another number of the same lead got a text in the last ONE_PER_LEAD_DAYS days; then the next number gets its turn.
+     */
+    public const ONE_PER_LEAD_DAYS = 3;
+
+    public static function onePerLeadSql(): string
+    {
+        return " AND (t.parcel_id IS NULL OR t.parcel_id = '' OR NOT EXISTS (SELECT 1 FROM sms_threads o JOIN sms_messages om ON om.phone = o.phone
+                    WHERE o.parcel_id = t.parcel_id AND o.phone <> t.phone AND om.direction = 'outbound'
+                      AND om.created_at > UTC_TIMESTAMP() - INTERVAL " . self::ONE_PER_LEAD_DAYS . " DAY))";
+    }
+
+    /** Keeps the first thread of each lead in a batch (the batch is already in send order). */
+    public static function firstPerLead(array $threads): array
+    {
+        $seen = [];
+        $out = [];
+        foreach ($threads as $t) {
+            $k = (string)($t['parcel_id'] ?? '');
+            if ($k !== '' && isset($seen[$k])) {
+                continue;
+            }
+            $seen[$k] = true;
+            $out[] = $t;
+        }
+        return $out;
+    }
+
     public static function spamBrake(?string $from = null): ?string
     {
         if (self::setting('sms_brake_on') === '0') {

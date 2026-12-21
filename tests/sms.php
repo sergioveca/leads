@@ -96,6 +96,17 @@ Db::setSetting('sms_first_enabled', '0');
 $fo = Sms::dispatch(microtime(true) + 5);
 check($sentTo === [], 'follow-ups only: first texts wait, nothing sent: ' . $fo);
 Db::setSetting('sms_first_enabled', '1');
+check(array_column(Sms::firstPerLead([['phone' => 'a', 'parcel_id' => 'P1'], ['phone' => 'b', 'parcel_id' => 'P1'], ['phone' => 'c', 'parcel_id' => 'P2'], ['phone' => 'd', 'parcel_id' => '']]), 'phone') === ['a', 'c', 'd'],
+    'one number per seller: one first text per lead in a batch');
+Db::run("INSERT INTO sms_threads (phone, parcel_id, step, state, next_at, created_at) VALUES ('3135557701', 'S-OPL.', 1, 'active', UTC_TIMESTAMP() + INTERVAL 3 DAY, UTC_TIMESTAMP()), ('3135557702', 'S-OPL.', 0, 'active', UTC_TIMESTAMP() - INTERVAL 1 MINUTE, UTC_TIMESTAMP())");
+Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, created_at) VALUES ('3135557701', 'outbound', 'x', 0, 'delivered', UTC_TIMESTAMP() - INTERVAL 1 HOUR)");
+$opl = fn() => (int)Db::val("SELECT COUNT(*) FROM sms_threads t WHERE t.phone = '3135557702'" . Sms::onePerLeadSql());
+check($opl() === 0, 'one number per seller: the second number waits while the first was texted in the last 3 days');
+Db::run("UPDATE sms_messages SET created_at = UTC_TIMESTAMP() - INTERVAL 4 DAY WHERE phone = '3135557701'");
+check($opl() === 1, 'one number per seller: after 3 days the next number gets its turn');
+Db::run("DELETE FROM sms_messages WHERE phone = '3135557701'");
+Db::run("DELETE FROM sms_threads WHERE parcel_id = 'S-OPL.'");
+Db::setSetting('sms_one_per_lead', '0'); // the tests below text several numbers of a lead
 $out = Sms::dispatch(microtime(true) + 20);
 check(str_starts_with($out, 'sent 2') && str_contains($out, '1 failed'), 'dispatch: 2 sent, 1 failed: ' . $out);
 $first = $sentTo[0]['text'] ?? '';
@@ -429,6 +440,7 @@ $pl = ['expected' => 5.0, 'alloc' => ['a' => ['n' => 60], 'b' => ['n' => 40]]];
 check(SmsPlanner::textsFor(2, $pl) === 40 && SmsPlanner::textsFor(10, $pl) === 100 && SmsPlanner::textsFor(0, $pl) === 0, 'pacing: texts that reach the gap, at most the plan');
 check(SmsPlanner::evenGaps(480, 28800, 5, 180) === [42, 78] && SmsPlanner::evenGaps(10, 28800, 5, 180) === [180, 180] && SmsPlanner::evenGaps(5000, 28800, 5, 180) === [5, 8],
     'pacing: pauses spread the budget over the window, within 5 s and the longest pause');
+Db::setSetting('sms_goal_pacing', '1'); // migration 041 turned it off on the server
 Db::setSetting('sms_budget', (string)json_encode(['day' => Sms::now()->format('Y-m-d'), 'total' => 10, 'target' => 18, 'need' => 3]));
 check((SmsPlanner::budget()['total'] ?? null) === 10, 'pacing: the budget for today is read back while the planner is on');
 Db::setSetting('sms_goal_pacing', '0');

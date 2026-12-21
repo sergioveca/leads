@@ -174,3 +174,6 @@ At 9 p.m. Detroit on sending days (end of the manual reply window) Leads posts t
 
 ## Text 5: county date (v1.19)
 Leads with a tax foreclosure date still ahead (any county list: Wayne, Macomb) get a final text 21 days after the first (setting sms_deadline_day), worded without carrier flag words. Checked again at send time; it is skipped if the date has passed. Migration 024 queued it, from Dec 10, for leads that already finished the 4 texts without replying. Measured as its own kind (fu4) on /sms.
+
+## One number per seller (v1.27.0)
+The SMS app's Home Detroit acquisition campaigns (same number +13135145008, same first text, 5-30 s pauses) delivered 95-98% with 0.2% spam blocks (campaign 213, Dec 4, 2026: 1,085 texts). Leads texted every number of a lead within minutes, so carriers saw the same text with the same address going to 2-3 numbers. Now (setting `sms_one_per_lead`, "One number per seller" on /sms, on by default) a first text waits while another number of the same lead got a text in the last 3 days (`Sms::ONE_PER_LEAD_DAYS`); then the next number gets its turn.
