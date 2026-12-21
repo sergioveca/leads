@@ -532,6 +532,10 @@ final class SmsPlanner
         // follow-ups: at most sms_fu_daily_max a day (best yield first); behind on the goal, they fill the gap before credits
         $due = self::capFollowups($due, $y, max(0, (int)Sms::setting('sms_fu_daily_max') - array_sum(array_diff_key($sent, ['new' => 0]))));
         $freshTraceMax = $hasDm ? (int)floor(min($affordable, Sms::freshTraceable()) * $rates['npl']) : 0;
+        if (Sms::setting('sms_first_enabled') === '0') {
+            // follow-ups only: no first texts planned, no credits spent on new traces
+            $tracedNumbers = $pendingNumbers = $traceMax = $freshTraceMax = 0;
+        }
         $pace = 'normal';
         $fresh = Sms::freshListActive();
         // goal pacing (v1.20.8): leads actually in Podio today + leads still expected today from texts already sent; the
