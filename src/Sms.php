@@ -62,6 +62,7 @@ final class Sms
         'sms_pace_max' => '180',         // longest pause between two texts when pacing, in seconds
         // spam safeguards (v1.24.0, after the Dec 16-18 carrier spam blocks)
         'sms_allow_fast' => '1',         // 0 = the planner never switches to the fast pause (no catch-up bursts)
+        'sms_tf_enabled' => '1',         // 0 = no texts at all (first or follow-up) to numbers found by Tracerfy
         'sms_tf_daily_max' => '75',      // first texts a day to numbers found by Tracerfy (they get blocked more in bulk); 0 = none
         'sms_brake_pct' => '10',         // spam brake: pause when this % of the last hour's finished texts were spam-blocked (40002)
         'sms_brake_min' => '20',         // ... out of at least this many finished texts in that hour
@@ -156,6 +157,7 @@ final class Sms
             }
         }
         Db::setSetting('sms_allow_fast', !empty($in['sms_allow_fast']) ? '1' : '0');
+        Db::setSetting('sms_tf_enabled', !empty($in['sms_tf_enabled']) ? '1' : '0');
         $int('sms_tf_daily_max', 0, 2000);
         $int('sms_brake_pct', 1, 100);
         $int('sms_brake_min', 5, 500);
@@ -520,6 +522,9 @@ final class Sms
         // First texts: fresh published list first, then best score. Follow-ups: most overdue first, then best yield.
         $base = "SELECT t.* FROM sms_threads t LEFT JOIN properties p ON p.parcel_id = t.parcel_id
                  WHERE t.state = 'active' AND t.next_at <= UTC_TIMESTAMP()";
+        if (self::setting('sms_tf_enabled') === '0') {
+            $base .= ' AND NOT ' . self::tracerfySql('t.phone'); // Tracerfy numbers off: they wait in the queue
+        }
         $newQ = Db::all("$base AND t.step = 0 ORDER BY " . self::tierSql() . ", p.score DESC, t.next_at, t.phone LIMIT " . (int)$quota);
         $newQ = self::capTracerfy($newQ);
         $fuQ = Db::all("$base AND t.step > 0 ORDER BY t.next_at, " . self::sendOrderSql($y) . ", t.phone LIMIT " . (int)$quota);

@@ -344,7 +344,8 @@ final class SmsPlanner
             "SELECT p.parcel_id, (SELECT COUNT(DISTINCT ph.number) FROM contacts c JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number
                                   WHERE c.parcel_id = p.parcel_id AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0 AND o.id IS NULL
                                     AND NOT EXISTS (SELECT 1 FROM campaign_numbers cn WHERE cn.phone = ph.number)
-                                    AND NOT EXISTS (SELECT 1 FROM sms_threads st WHERE st.phone = ph.number)) AS numbers
+                                    AND NOT EXISTS (SELECT 1 FROM sms_threads st WHERE st.phone = ph.number)"
+                                    . (Sms::setting('sms_tf_enabled') === '0' ? ' AND NOT ' . Sms::tracerfySql('ph.number') : '') . ") AS numbers
              FROM properties p WHERE $w HAVING numbers > 0 ORDER BY p.score DESC, p.parcel_id LIMIT " . (int)$limit,
             $p
         );
@@ -363,7 +364,8 @@ final class SmsPlanner
         $now ??= Sms::now();
         $end = Sms::utc(Sms::at($now, Sms::setting('sms_end')));
         $out = array_fill_keys(self::KINDS, 0);
-        foreach (Db::all("SELECT step, COUNT(*) AS n FROM sms_threads WHERE state = 'active' AND next_at <= ? GROUP BY step", [$end]) as $r) {
+        $tf = Sms::setting('sms_tf_enabled') === '0' ? ' AND NOT ' . Sms::tracerfySql('sms_threads.phone') : '';
+        foreach (Db::all("SELECT step, COUNT(*) AS n FROM sms_threads WHERE state = 'active' AND next_at <= ?$tf GROUP BY step", [$end]) as $r) {
             $out[self::kind((int)$r['step'])] += (int)$r['n'];
         }
         return $out;
