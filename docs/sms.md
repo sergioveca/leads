@@ -137,6 +137,18 @@ Follow-ups count toward the budget. The ones not sent stay due and go first the 
 
 Turning it off restores the earlier behavior: use the whole window at the normal or fast pause.
 
+## Spam safeguards (v1.24.0)
+
+After the Dec 16-18, 2026 carrier spam blocks (Telnyx 40002; Dec 18: 60% of a bulk first-text day failed), all on `/sms`:
+- **Spam brake** (`Sms::spamBrake`, every send run): when `sms_brake_pct` (10) % of the last hour's finished texts (at
+  least `sms_brake_min`, 20) came back 40002, sending pauses `sms_brake_minutes` (120) and alerts Core Alerts; a second
+  brake the same day stops texting until tomorrow. After a pause only texts sent after it count.
+- **Tracerfy cap** (`Sms::capTracerfy`): at most `sms_tf_daily_max` (75) first texts a day to numbers found by Tracerfy
+  (their bulk delivery was 60% vs 87% in small batches); the rest of the run's first texts are DealMachine numbers.
+- **No fast pause** unless `sms_allow_fast` is on (migration 032 turned it off): no catch-up bursts when behind.
+- Follow-ups at most 150 a day (`sms_fu_daily_max`, migration 032).
+- API `sms_failures` / `sms_by_source` show blocks by error, step, carrier and Tracerfy vs DealMachine.
+
 ## Safety
 
 - Master switch "Sending ON" (off by default). Window clamped to 9 a.m.–9 p.m.; daily cap ≤ 2,000 (T-Mobile's
