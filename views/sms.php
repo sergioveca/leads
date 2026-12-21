@@ -170,6 +170,8 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
           <span class="mute small">All on the HomeDetroit_ACQ profile and 10DLC campaign. Each seller stays on one number; new sellers go to the number with the fewest texts today; each number has its own spam brake. Same total volume.</span></p>
         <p><label><input type="checkbox" name="sms_allow_fast" value="1" <?= $settings['sms_allow_fast'] === '1' ? 'checked' : '' ?>> Allow the fast pause</label>
           <span class="mute small">Off = no catch-up bursts when behind on the goal (bursts get texts blocked as spam).</span></p>
+        <p><label><input type="checkbox" name="sms_skip_blocked" value="1" <?= $settings['sms_skip_blocked'] === '1' ? 'checked' : '' ?>> Never re-text blocked numbers</label>
+          <span class="mute small">A number a carrier blocked as spam (40002) gets no more texts; retrying blocked numbers gets blocked again.</span></p>
         <p><label><input type="checkbox" name="sms_one_per_lead" value="1" <?= $settings['sms_one_per_lead'] === '1' ? 'checked' : '' ?>> One number per seller</label>
           <span class="mute small">First texts go to one number of a lead at a time; its other numbers wait <?= \Leads\Sms::ONE_PER_LEAD_DAYS ?> days (the same text to several numbers gets blocked).</span></p>
         <p><label><input type="checkbox" name="sms_first_enabled" value="1" <?= $settings['sms_first_enabled'] === '1' ? 'checked' : '' ?>> Send first texts</label>

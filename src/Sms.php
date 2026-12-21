@@ -57,6 +57,7 @@ final class Sms
         'sms_goal_pacing' => '1',        // goal pacing: a daily text budget from the goal, spread evenly over the window
         'sms_goal_margin' => '20',       // % over the goal the budget aims for (replies keep coming after the texts)
         'sms_fresh_goal_pct' => '150',   // a newly published list is being worked: aim for up to this % of the goal
+        'sms_skip_blocked' => '1',       // 1 = never text again a number a carrier spam-blocked (no 40002 retries)
         'sms_one_per_lead' => '1',       // 1 = first texts go to one number per lead at a time (others wait 3 days)
         'sms_first_enabled' => '1',      // 0 = follow-ups only: no first texts (they wait in the queue), no new traces
         'sms_new_share' => '67',         // share of today's texts that are first texts (rest follow-ups), mixed all day
@@ -161,6 +162,7 @@ final class Sms
         }
         Db::setSetting('sms_allow_fast', !empty($in['sms_allow_fast']) ? '1' : '0');
         Db::setSetting('sms_tf_enabled', !empty($in['sms_tf_enabled']) ? '1' : '0');
+        Db::setSetting('sms_skip_blocked', !empty($in['sms_skip_blocked']) ? '1' : '0');
         Db::setSetting('sms_one_per_lead', !empty($in['sms_one_per_lead']) ? '1' : '0');
         Db::setSetting('sms_first_enabled', !empty($in['sms_first_enabled']) ? '1' : '0');
         Db::setSetting('sms_brake_on', !empty($in['sms_brake_on']) ? '1' : '0');
@@ -531,6 +533,9 @@ final class Sms
         if (self::setting('sms_tf_enabled') === '0') {
             $base .= ' AND NOT ' . self::tracerfySql('t.phone'); // Tracerfy numbers off: they wait in the queue
         }
+        if (self::setting('sms_skip_blocked') === '1') {
+            $base .= ' AND NOT ' . self::blockedSql('t.phone'); // a number carriers blocked is never texted again
+        }
         $one = self::setting('sms_one_per_lead') === '1' ? self::onePerLeadSql() : '';
         $newQ = Db::all("$base AND t.step = 0$one ORDER BY " . self::tierSql() . ", p.score DESC, t.next_at, t.phone LIMIT " . (int)$quota);
         $newQ = self::setting('sms_first_enabled') === '0' ? [] : self::capTracerfy($one !== '' ? self::firstPerLead($newQ) : $newQ); // follow-ups only
@@ -773,7 +778,7 @@ final class Sms
                 if ($code === '40300') {
                     self::optOut($msg['phone'], 'Telnyx: recipient opted out (40300)');
                 }
-                if ($code === '40002' && $msg['step'] !== null && self::retrySpamBlock($msg['phone'], (int)$msg['step'])) {
+                if ($code === '40002' && $msg['step'] !== null && self::setting('sms_skip_blocked') !== '1' && self::retrySpamBlock($msg['phone'], (int)$msg['step'])) {
                     return; // "blocked as spam - temporary": same text again in a few days, once
                 }
                 self::stop($msg['phone'], 'delivery_failed' . ($code !== '' ? "_$code" : ''), 'failed');
@@ -953,6 +958,15 @@ final class Sms
      * another number of the same lead got a text in the last ONE_PER_LEAD_DAYS days; then the next number gets its turn.
      */
     public const ONE_PER_LEAD_DAYS = 3;
+
+    /**
+     * Numbers a carrier spam-blocked (40002) at least once (v1.27.1). The SMS app's retries of undelivered numbers got
+     * 74% and a carrier_spam_risk pause (campaign 55); its fresh lists got 95-100%. So a blocked number is not re-texted.
+     */
+    public static function blockedSql(string $col): string
+    {
+        return "EXISTS (SELECT 1 FROM sms_messages bm WHERE bm.phone = $col AND bm.direction = 'outbound' AND bm.status = 'failed' AND bm.error LIKE '40002%')";
+    }
 
     public static function onePerLeadSql(): string
     {

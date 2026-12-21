@@ -177,3 +177,6 @@ Leads with a tax foreclosure date still ahead (any county list: Wayne, Macomb) g
 
 ## One number per seller (v1.27.0)
 The SMS app's Home Detroit acquisition campaigns (same number +13135145008, same first text, 5-30 s pauses) delivered 95-98% with 0.2% spam blocks (campaign 213, Dec 4, 2026: 1,085 texts). Leads texted every number of a lead within minutes, so carriers saw the same text with the same address going to 2-3 numbers. Now (setting `sms_one_per_lead`, "One number per seller" on /sms, on by default) a first text waits while another number of the same lead got a text in the last 3 days (`Sms::ONE_PER_LEAD_DAYS`); then the next number gets its turn.
+
+## Never re-text blocked numbers (v1.27.1)
+All 33 SMS-app acquisition campaigns (Home Detroit, Kortwin, 4Return, FL, NC; one text per contact, often 3-10 s pauses) delivered 93-100%, follow-up blasts included (Kortwin attempt 2: 3,752 texts, 100%; attempt 3: 2,942, 95%). The two bad ones were a retry of undelivered numbers (campaign 55: 74%, auto-paused for carrier spam risk) and stale 2022 data (campaign 37: 69%). So `sms_skip_blocked` (on by default, "Never re-text blocked numbers" on /sms) leaves out every number with a past 40002 (first texts and follow-ups) and turns off the 3-day 40002 retry.
