@@ -535,6 +535,7 @@ final class SmsPlanner
         if (Sms::setting('sms_first_enabled') === '0') {
             // follow-ups only: no first texts planned, no credits spent on new traces
             $tracedNumbers = $pendingNumbers = $traceMax = $freshTraceMax = 0;
+            $due['new'] = 0; // queued first texts wait too
         }
         $pace = 'normal';
         $fresh = Sms::freshListActive();
