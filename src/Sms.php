@@ -57,6 +57,7 @@ final class Sms
         'sms_goal_pacing' => '1',        // goal pacing: a daily text budget from the goal, spread evenly over the window
         'sms_goal_margin' => '20',       // % over the goal the budget aims for (replies keep coming after the texts)
         'sms_fresh_goal_pct' => '150',   // a newly published list is being worked: aim for up to this % of the goal
+        'sms_first_enabled' => '1',      // 0 = follow-ups only: no first texts (they wait in the queue), no new traces
         'sms_new_share' => '67',         // share of today's texts that are first texts (rest follow-ups), mixed all day
         'sms_fu_daily_max' => '500',     // follow-ups a day at most (behind on the goal: follow-ups before new traces)
         'sms_pace_max' => '180',         // longest pause between two texts when pacing, in seconds
@@ -159,6 +160,7 @@ final class Sms
         }
         Db::setSetting('sms_allow_fast', !empty($in['sms_allow_fast']) ? '1' : '0');
         Db::setSetting('sms_tf_enabled', !empty($in['sms_tf_enabled']) ? '1' : '0');
+        Db::setSetting('sms_first_enabled', !empty($in['sms_first_enabled']) ? '1' : '0');
         Db::setSetting('sms_brake_on', !empty($in['sms_brake_on']) ? '1' : '0');
         $int('sms_tf_daily_max', 0, 2000);
         $int('sms_brake_pct', 1, 100);
@@ -528,7 +530,7 @@ final class Sms
             $base .= ' AND NOT ' . self::tracerfySql('t.phone'); // Tracerfy numbers off: they wait in the queue
         }
         $newQ = Db::all("$base AND t.step = 0 ORDER BY " . self::tierSql() . ", p.score DESC, t.next_at, t.phone LIMIT " . (int)$quota);
-        $newQ = self::capTracerfy($newQ);
+        $newQ = self::setting('sms_first_enabled') === '0' ? [] : self::capTracerfy($newQ); // follow-ups only
         $fuQ = Db::all("$base AND t.step > 0 ORDER BY t.next_at, " . self::sendOrderSql($y) . ", t.phone LIMIT " . (int)$quota);
         [$newSent, $fuSent] = self::sentTodaySplit();
         $threads = self::mixOrder($newQ, $fuQ, $newSent, $fuSent, max(0, min(100, (int)self::setting('sms_new_share'))) / 100, $quota);

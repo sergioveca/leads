@@ -92,6 +92,10 @@ Telnyx::$fake = static function (array $payload) use (&$sentTo, &$n): array {
     return ['status' => 200, 'body' => json_encode(['data' => ['id' => 'msg-' . (++$n) . '-' . substr($payload['to'], -4)]])];
 };
 Env::set('TELNYX_FROM_NUMBER', '+13135145008');
+Db::setSetting('sms_first_enabled', '0');
+$fo = Sms::dispatch(microtime(true) + 5);
+check($sentTo === [], 'follow-ups only: first texts wait, nothing sent: ' . $fo);
+Db::setSetting('sms_first_enabled', '1');
 $out = Sms::dispatch(microtime(true) + 20);
 check(str_starts_with($out, 'sent 2') && str_contains($out, '1 failed'), 'dispatch: 2 sent, 1 failed: ' . $out);
 $first = $sentTo[0]['text'] ?? '';
