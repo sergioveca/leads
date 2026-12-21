@@ -174,7 +174,8 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
           <span class="mute small">Off = only DealMachine numbers get texts (first texts and follow-ups); Tracerfy sellers wait in the queue.</span></p>
         <p class="filters"><label>Tracerfy first texts a day<input type="number" name="sms_tf_daily_max" min="0" max="2000" value="<?= e($settings['sms_tf_daily_max']) ?>" style="width:80px"></label>
           <span class="mute small">Numbers found by Tracerfy go out a few a day, mixed in.</span></p>
-        <p class="filters"><label>Spam brake at<input type="number" name="sms_brake_pct" min="1" max="100" value="<?= e($settings['sms_brake_pct']) ?>" style="width:60px">%</label>
+        <p class="filters"><label><input type="checkbox" name="sms_brake_on" value="1" <?= $settings['sms_brake_on'] === '1' ? 'checked' : '' ?>> Spam brake on</label>
+          <label>at<input type="number" name="sms_brake_pct" min="1" max="100" value="<?= e($settings['sms_brake_pct']) ?>" style="width:60px">%</label>
           <label>of at least<input type="number" name="sms_brake_min" min="5" max="500" value="<?= e($settings['sms_brake_min']) ?>" style="width:70px"> texts in an hour, pause</label>
           <label><input type="number" name="sms_brake_minutes" min="15" max="480" value="<?= e($settings['sms_brake_minutes']) ?>" style="width:70px"> min</label>
           <span class="mute small">A second brake the same day stops texting until tomorrow. Alerts go to Core Alerts.</span></p>

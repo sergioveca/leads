@@ -64,6 +64,7 @@ final class Sms
         'sms_allow_fast' => '1',         // 0 = the planner never switches to the fast pause (no catch-up bursts)
         'sms_tf_enabled' => '1',         // 0 = no texts at all (first or follow-up) to numbers found by Tracerfy
         'sms_tf_daily_max' => '75',      // first texts a day to numbers found by Tracerfy (they get blocked more in bulk); 0 = none
+        'sms_brake_on' => '1',           // 0 = spam brake off: lines never pause on spam blocks
         'sms_brake_pct' => '10',         // spam brake: pause when this % of the last hour's finished texts were spam-blocked (40002)
         'sms_brake_min' => '20',         // ... out of at least this many finished texts in that hour
         'sms_brake_minutes' => '120',    // first brake of the day pauses this long; a second one stops texting until tomorrow
@@ -158,6 +159,7 @@ final class Sms
         }
         Db::setSetting('sms_allow_fast', !empty($in['sms_allow_fast']) ? '1' : '0');
         Db::setSetting('sms_tf_enabled', !empty($in['sms_tf_enabled']) ? '1' : '0');
+        Db::setSetting('sms_brake_on', !empty($in['sms_brake_on']) ? '1' : '0');
         $int('sms_tf_daily_max', 0, 2000);
         $int('sms_brake_pct', 1, 100);
         $int('sms_brake_min', 5, 500);
@@ -942,6 +944,9 @@ final class Sms
      */
     public static function spamBrake(?string $from = null): ?string
     {
+        if (self::setting('sms_brake_on') === '0') {
+            return null; // turned off on /sms
+        }
         $today = self::now()->format('Y-m-d');
         $key = $from === null ? 'sms_brake' : 'sms_brake_' . Telnyx::phone10($from); // per number since v1.25.0
         $state = json_decode((string)Db::setting($key, '{}'), true) ?: [];
