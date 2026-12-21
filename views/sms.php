@@ -170,6 +170,8 @@ $stateLabel = ['active' => 'In sequence', 'replied' => 'Replied', 'stopped' => '
           <span class="mute small">All on the HomeDetroit_ACQ profile and 10DLC campaign. Each seller stays on one number; new sellers go to the number with the fewest texts today; each number has its own spam brake. Same total volume.</span></p>
         <p><label><input type="checkbox" name="sms_allow_fast" value="1" <?= $settings['sms_allow_fast'] === '1' ? 'checked' : '' ?>> Allow the fast pause</label>
           <span class="mute small">Off = no catch-up bursts when behind on the goal (bursts get texts blocked as spam).</span></p>
+        <p><label><input type="checkbox" name="sms_tf_enabled" value="1" <?= $settings['sms_tf_enabled'] === '1' ? 'checked' : '' ?>> Text Tracerfy numbers</label>
+          <span class="mute small">Off = only DealMachine numbers get texts (first texts and follow-ups); Tracerfy sellers wait in the queue.</span></p>
         <p class="filters"><label>Tracerfy first texts a day<input type="number" name="sms_tf_daily_max" min="0" max="2000" value="<?= e($settings['sms_tf_daily_max']) ?>" style="width:80px"></label>
           <span class="mute small">Numbers found by Tracerfy go out a few a day, mixed in.</span></p>
         <p class="filters"><label>Spam brake at<input type="number" name="sms_brake_pct" min="1" max="100" value="<?= e($settings['sms_brake_pct']) ?>" style="width:60px">%</label>
