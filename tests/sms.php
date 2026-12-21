@@ -272,6 +272,7 @@ Db::run("DELETE FROM phones WHERE contact_id = ?", [$tfc]);
 Db::run("DELETE FROM contacts WHERE id = ?", [$tfc]);
 // spam brake: 10%+ of the last hour's (20+) finished texts spam-blocked = pause, a second brake = stop for the day
 Db::run("DELETE FROM settings WHERE `key` IN ('sms_brake', 'sms_alert_spam_brake', 'sms_alert_spam_brake_day')");
+Db::setSetting('sms_brake_on', '1');
 Db::run('UPDATE sms_messages SET created_at = created_at - INTERVAL 3 HOUR'); // only this test's texts in the last hour (put back below)
 for ($i = 0; $i < 18; $i++) {
     Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, created_at) VALUES ('3135558800', 'outbound', 'x', 0, 'delivered', UTC_TIMESTAMP() - INTERVAL 5 MINUTE)");
@@ -279,6 +280,9 @@ for ($i = 0; $i < 18; $i++) {
 Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, error, created_at) VALUES ('3135558801', 'outbound', 'x', 0, 'failed', '40002 Blocked as spam - temporary', UTC_TIMESTAMP() - INTERVAL 5 MINUTE)");
 check(Sms::spamBrake() === null, 'spam brake: under 20 finished texts, no brake');
 Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, error, created_at) VALUES ('3135558802', 'outbound', 'x', 0, 'failed', '40002 Blocked as spam - temporary', UTC_TIMESTAMP() - INTERVAL 5 MINUTE)");
+Db::setSetting('sms_brake_on', '0');
+check(Sms::spamBrake() === null, 'spam brake off: 10% blocked never pauses');
+Db::setSetting('sms_brake_on', '1');
 $b1 = Sms::spamBrake();
 check(str_starts_with((string)$b1, 'spam brake: paused') && str_starts_with((string)Sms::spamBrake(), 'spam brake: paused until'), 'spam brake: 2 of 20 (10%) pauses sending: ' . $b1);
 $st = json_decode((string)Db::setting('sms_brake'), true);
