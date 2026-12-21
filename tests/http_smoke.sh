@@ -150,6 +150,7 @@ if echo "$CS" | grep -q '"tick_age_s"'; then echo "ok   /cron/status: $CS"; else
 # Reports tab: costs and the weekly lead report (no Podio in CI: the page says so instead of failing)
 page /reports "Costs and profit"
 page "/reports?period=last_month" "Weekly lead reports"
+page /reports "Save invoice details"
 page "/reports/leads?week=2026-12-07" "Seller Leads Detail"
 page /tracerfy "Skiptrace"
 

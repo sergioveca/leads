@@ -662,6 +662,7 @@ switch (true) {
         View::render('reports', [
             'periods' => $periods, 'period' => $period, 'from' => $from, 'to' => $to, 'sum' => \Leads\Costs::summary($from, $to),
             'costs' => \Leads\Costs::all(), 'weeks' => \Leads\LeadReport::weeks(), 'invoices' => \Leads\LeadReport::invoices(),
+            'inv' => array_combine(array_keys(\Leads\LeadReport::INVOICE_DEFAULTS), array_map([\Leads\LeadReport::class, 'invoiceSetting'], array_keys(\Leads\LeadReport::INVOICE_DEFAULTS))),
             'prices' => array_combine(array_keys(\Leads\Costs::DEFAULTS), array_map([\Leads\Costs::class, 'setting'], array_keys(\Leads\Costs::DEFAULTS))),
         ], 'Reports');
         break;
@@ -704,7 +705,9 @@ switch (true) {
             }
         }
         $vars = ['week' => $week, 'end' => date('Y-m-d', strtotime($week . ' +6 days')), 'rows' => $rows, 'frozen' => $frozen, 'error' => $error,
-            'rate' => $frozen ? (float)$frozen['rate'] : (float)\Leads\Costs::setting('rate_hd_lead'), 'asOf' => date('M j, Y')];
+            'rate' => $frozen ? (float)$frozen['rate'] : (float)\Leads\Costs::setting('rate_hd_lead'), 'asOf' => date('M j, Y'),
+            'inv' => array_combine(array_keys(\Leads\LeadReport::INVOICE_DEFAULTS), array_map([\Leads\LeadReport::class, 'invoiceSetting'], array_keys(\Leads\LeadReport::INVOICE_DEFAULTS))),
+            'nextInvoice' => \Leads\LeadReport::nextInvoice(), 'today' => (new \DateTimeImmutable('now', new \DateTimeZone(\Leads\Costs::TZ)))->format('Y-m-d')];
         extract($vars);
         require LEADS_ROOT . '/views/lead_report.php';
         break;
@@ -715,12 +718,20 @@ switch (true) {
         try {
             $keep = array_flip(array_map('intval', (array)($_POST['keep'] ?? [])));
             $rows = array_values(array_filter(\Leads\LeadReport::fromPodio($week), static fn($r) => isset($keep[(int)$r['item_id']])));
-            $f = \Leads\LeadReport::freeze($week, $rows, (string)($_POST['invoice'] ?? ''), isset($user['id']) ? (int)$user['id'] : null);
+            $inv = trim((string)($_POST['invoice'] ?? '')) ?: \Leads\LeadReport::nextInvoice();
+            $f = \Leads\LeadReport::freeze($week, $rows, $inv, isset($user['id']) ? (int)$user['id'] : null, (string)($_POST['issued'] ?? ''));
             Auth::audit('lead_report_freeze', "week $week: {$f['leads']} leads, \${$f['total']}" . ($f['invoice'] ? " ({$f['invoice']})" : ''));
         } catch (\Throwable $e) {
             View::flash('Podio could not be read: ' . $e->getMessage(), 'err');
         }
         View::redirect('/reports/leads?week=' . $week);
+
+    case $path === '/reports/invoice/settings' && $method === 'POST':
+        Auth::require(true);
+        \Leads\LeadReport::saveInvoiceSettings($_POST);
+        Auth::audit('invoice_settings', 'invoice details saved');
+        View::flash('Invoice details saved.');
+        View::redirect('/reports');
 
     case $path === '/reports/invoice/record' && $method === 'POST':
         Auth::require(true);

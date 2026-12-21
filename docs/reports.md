@@ -4,16 +4,22 @@ Admin only. Code: `src/LeadReport.php`, `src/Costs.php`, views `reports.php` and
 
 ## Weekly lead report (Home Detroit invoices)
 
-Home Detroit is invoiced weekly in Melio; Leads makes the PDF attachment, "Seller Leads Detail", in the same layout
-as INV-000001's attachment.
+Home Detroit is invoiced weekly. Leads makes the whole PDF: the invoice (INV-000001's layout) followed by its
+attachment, "Seller Leads Detail".
 
 - **What counts:** every Seller Lead in Home Detroit's Podio created by our Podio login (PODIO_USERNAME: Leads pushes and
   leads typed in by hand), plus any other item whose Lead Source is `PODIO_LEAD_SOURCE` ("4Return - County Leads APP"),
   created Monday 00:00 – Sunday 23:59 Detroit time. Rate: "Home Detroit, $ per lead" on the tab ($12).
 - **Billing rule:** the seller replied yes to 4Return and wasn't converted from an earlier source. Each willing contact
   counts, even when several share a property. Leads shows every lead; you untick the ones that aren't billable.
-- **Steps:** Reports › open the week › untick what isn't billable › type the invoice number › **Freeze for invoice** ›
-  **Save as PDF** (the browser's print dialog). Attach the PDF to the Melio invoice.
+- **Steps:** Reports › open the week › untick what isn't billable › check the invoice number (the next INV-nnnnnn is
+  filled in) and issue date › **Freeze for invoice** › **Save as PDF** (the browser's print dialog) › **Email** (opens
+  your mail app addressed to Home Detroit with subject and body; attach the PDF).
+- **Invoice page (v1.26, migration 035):** page 1 of the PDF is the invoice itself, in INV-000001's layout (Vecanet logo
+  `public/assets/vecanet-logo.png`, from, invoice #, issue date, customer, due date, description, one line "Seller leads –
+  Podio delivery (dates)" qty × rate, subtotal, total, how to pay); the Seller Leads Detail follows on the next pages. So
+  no Melio is needed. From, bill to, how to pay and due days (2) are under Reports › Invoice details (settings `inv_*`,
+  defaults from INV-000001). A frozen week keeps its issue and due date (`lead_reports.issued_on`, `due_on`).
 - **A frozen week never changes**, even if Podio statuses change later. Unfreeze only to redo it.
 - **Data:** Podio item filter on the Seller Leads app (created date and Lead Source). The Podio # is the item's app
   number. Seller comes from Seller Contact, the address from Property Address Map, the status from Lead Status.
