@@ -107,6 +107,7 @@ check($opl() === 1, 'one number per seller: after 3 days the next number gets it
 Db::run("DELETE FROM sms_messages WHERE phone = '3135557701'");
 Db::run("DELETE FROM sms_threads WHERE parcel_id = 'S-OPL.'");
 Db::setSetting('sms_one_per_lead', '0'); // the tests below text several numbers of a lead
+Db::setSetting('sms_skip_blocked', '0'); // ... and retry 40002 blocks
 $out = Sms::dispatch(microtime(true) + 20);
 check(str_starts_with($out, 'sent 2') && str_contains($out, '1 failed'), 'dispatch: 2 sent, 1 failed: ' . $out);
 $first = $sentTo[0]['text'] ?? '';
@@ -261,6 +262,9 @@ $t77 = Db::one("SELECT * FROM sms_threads WHERE phone = '3135559077'");
 check($rt && (int)$t77['step'] === 1 && $t77['state'] === 'active' && $t77['next_at'] > gmdate('Y-m-d H:i:s', time() + 2 * 86400), '40002 once: same step again in a few days');
 Db::run("INSERT INTO sms_messages (phone, direction, body, step, status, error, created_at) VALUES ('3135559077', 'outbound', 'x', 1, 'failed', '40002 Blocked as spam - temporary', UTC_TIMESTAMP())");
 check(!Sms::retrySpamBlock('3135559077', 1), '40002 twice: no more retries (the thread stops)');
+check((int)Db::val("SELECT COUNT(*) FROM sms_threads t WHERE t.phone = '3135559077' AND NOT " . Sms::blockedSql('t.phone')) === 0
+    && (int)Db::val("SELECT COUNT(*) FROM sms_threads t WHERE t.phone = '3135558800' AND " . Sms::blockedSql('t.phone')) === 0,
+    'never re-text blocked numbers: a 40002 number is left out, others are not');
 // multi-line: numbers from the SMS page, sticky sender per seller, new sellers to the quietest open number
 Db::setSetting('sms_from_numbers', '+13135145008, 3139086075 ,+1 (313) 908-5226');
 check(\Leads\Telnyx::numbers() === ['+13135145008', '+13139086075', '+13139085226'] && \Leads\Telnyx::from() === '+13135145008', 'sending numbers: list cleaned to E.164, first is main');
