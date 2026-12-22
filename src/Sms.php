@@ -287,7 +287,12 @@ final class Sms
     public static function render(int $step, array $thread): string
     {
         $first = self::niceCase(trim((string)($thread['first_name'] ?? '')));
-        $street = self::niceCase(trim(explode(',', (string)($thread['address'] ?? ''))[0]));
+        $parts = array_map('trim', explode(',', (string)($thread['address'] ?? '')));
+        $street = self::niceCase($parts[0]);
+        // Sergio, Dec 22: about half the sellers see the city too ("9220 Steel, Detroit"), fixed per number
+        if ($street !== '' && ($parts[1] ?? '') !== '' && !preg_match('/\d/', $parts[1]) && crc32((string)($thread['phone'] ?? '')) % 2 === 1) {
+            $street .= ', ' . self::niceCase($parts[1]);
+        }
         $text = strtr(self::setting("sms_tpl_$step"), [
             '{first_name}' => $first !== '' ? $first : 'Hi',
             '{address}' => $street !== '' ? $street : 'your property',
