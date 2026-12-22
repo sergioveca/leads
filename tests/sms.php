@@ -353,6 +353,12 @@ check(Sms::niceCase('6836 SOUTHFIELD') === '6836 Southfield' && Sms::niceCase('1
     && Sms::niceCase('1500 8TH ST') === '1500 8th St' && Sms::niceCase('2033 S La Salle Gdns') === '2033 S La Salle Gdns' && Sms::niceCase('GEORGE') === 'George'
     && Sms::niceCase("O'NEIL") === "O'neil", 'no all-caps words in texts: ' . Sms::niceCase('12610 W OUTER DR'));
 check(str_contains(Sms::render(1, ['first_name' => 'EVE', 'address' => '9220 STEEL, DETROIT']), 'following up on 9220 Steel.'), 'render: county capitals become Title case');
+$withCity = 0;
+foreach (range(1, 40) as $i) {
+    $withCity += str_contains(Sms::render(1, ['phone' => (string)(3135550000 + $i), 'address' => '9220 STEEL, DETROIT, MI 48228']), '9220 Steel, Detroit.') ? 1 : 0;
+}
+check($withCity > 5 && $withCity < 35 && Sms::render(1, ['phone' => '3135550007', 'address' => '9220 Steel, Detroit']) === Sms::render(1, ['phone' => '3135550007', 'address' => '9220 Steel, Detroit']),
+    "render: about half the numbers get the city, always the same per number ($withCity of 40)");
 check(Sms::render(2, ['first_name' => '', 'address' => '9 Elm St, Detroit']) === 'Hey, Ron with Home Detroit again about 9 Elm St, if an offer made sense would you even consider selling?', 'render: street address only');
 check(count(Sms::threads('replies')) === 2 && count(Sms::messages('3135559005')) === 3, 'inbox lists replies; thread has every text');
 
