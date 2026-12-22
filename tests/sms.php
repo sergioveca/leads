@@ -349,6 +349,10 @@ Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WH
 $sentTo = [];
 Sms::dispatch(microtime(true) + 5);
 check($sentTo === [] && Db::val("SELECT CONCAT(state, '/', stop_reason) FROM sms_threads WHERE phone = '3135559005'") === 'stopped/podio', 'in Podio: no more follow-ups');
+check(Sms::niceCase('6836 SOUTHFIELD') === '6836 Southfield' && Sms::niceCase('12610 W OUTER DR') === '12610 W Outer Dr'
+    && Sms::niceCase('1500 8TH ST') === '1500 8th St' && Sms::niceCase('2033 S La Salle Gdns') === '2033 S La Salle Gdns' && Sms::niceCase('GEORGE') === 'George'
+    && Sms::niceCase("O'NEIL") === "O'neil", 'no all-caps words in texts: ' . Sms::niceCase('12610 W OUTER DR'));
+check(str_contains(Sms::render(1, ['first_name' => 'EVE', 'address' => '9220 STEEL, DETROIT']), 'following up on 9220 Steel.'), 'render: county capitals become Title case');
 check(Sms::render(2, ['first_name' => '', 'address' => '9 Elm St, Detroit']) === 'Hey, Ron with Home Detroit again about 9 Elm St, if an offer made sense would you even consider selling?', 'render: street address only');
 check(count(Sms::threads('replies')) === 2 && count(Sms::messages('3135559005')) === 3, 'inbox lists replies; thread has every text');
 
