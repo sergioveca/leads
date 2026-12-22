@@ -262,10 +262,32 @@ final class Sms
     // ------------------------------------------------------------------ messages
 
     /** The text for sequence step 0-3 ({first_name}, {address}: the street only). */
+    /**
+     * Words in capitals read as shouting to carrier spam filters (v1.27.10): county data is often ALL CAPS
+     * ("6836 SOUTHFIELD", "GEORGE"), the SMS app's DealMachine lists were not ("2033 S La Salle Gdns"). Each all-caps
+     * word becomes Title case; compass points (N, SW) stay capitals and ordinals become 8th; mixed case is kept.
+     */
+    public static function niceCase(string $s): string
+    {
+        return (string)preg_replace_callback('/[A-Za-z0-9\'-]+/', static function (array $m): string {
+            $w = $m[0];
+            if ($w !== strtoupper($w) || !preg_match('/[A-Z]/', $w)) {
+                return $w; // already mixed or lower case
+            }
+            if (in_array($w, ['N', 'S', 'E', 'W', 'NE', 'NW', 'SE', 'SW'], true)) {
+                return $w;
+            }
+            if (preg_match('/^\d+(ST|ND|RD|TH)$/', $w)) {
+                return strtolower($w);
+            }
+            return ucfirst(strtolower($w));
+        }, $s);
+    }
+
     public static function render(int $step, array $thread): string
     {
-        $first = trim((string)($thread['first_name'] ?? ''));
-        $street = trim(explode(',', (string)($thread['address'] ?? ''))[0]);
+        $first = self::niceCase(trim((string)($thread['first_name'] ?? '')));
+        $street = self::niceCase(trim(explode(',', (string)($thread['address'] ?? ''))[0]));
         $text = strtr(self::setting("sms_tpl_$step"), [
             '{first_name}' => $first !== '' ? $first : 'Hi',
             '{address}' => $street !== '' ? $street : 'your property',
