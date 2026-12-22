@@ -107,6 +107,10 @@ check($opl() === 1, 'one number per seller: after 3 days the next number gets it
 Db::run("DELETE FROM sms_messages WHERE phone = '3135557701'");
 Db::run("DELETE FROM sms_threads WHERE parcel_id = 'S-OPL.'");
 Db::setSetting('sms_one_per_lead', '0'); // the tests below text several numbers of a lead
+Db::setSetting('sms_hold_steps', '1,3');
+check(Sms::heldSteps() === [1, 3] && Sms::heldStepsSql('t.step') === ' AND t.step NOT IN (1,3)', 'hold follow-ups: steps 1 and 3 wait');
+Db::setSetting('sms_hold_steps', '');
+check(Sms::heldStepsSql('t.step') === '', 'hold follow-ups: none held, no filter');
 Db::setSetting('sms_skip_blocked', '0'); // ... and retry 40002 blocks
 $out = Sms::dispatch(microtime(true) + 20);
 check(str_starts_with($out, 'sent 2') && str_contains($out, '1 failed'), 'dispatch: 2 sent, 1 failed: ' . $out);
@@ -335,17 +339,17 @@ Sms::dispatch(microtime(true) + 5);
 Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559005'");
 $sentTo = [];
 Sms::dispatch(microtime(true) + 5);
-check(($sentTo[0]['text'] ?? '') === "Eve, Ron with Home Detroit again. I'd still like to buy 500 Main St if you'd ever consider it. Is it still yours?", 'follow-up 1 text: ' . ($sentTo[0]['text'] ?? ''));
+check(($sentTo[0]['text'] ?? '') === 'Hi, Ron with Home Detroit following up on 500 Main St. Would you be open to an offer if the numbers made sense?', 'follow-up 1 text (migration 044): ' . ($sentTo[0]['text'] ?? ''));
 Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559005'");
 $sentTo = [];
 Sms::dispatch(microtime(true) + 5);
-check(($sentTo[0]['text'] ?? '') === 'Eve, checking back on 500 Main St, are you open to receiving an offer on it?', 'follow-up 2 uses the first name');
+check(($sentTo[0]['text'] ?? '') === 'Hey, Ron with Home Detroit again about 500 Main St, if an offer made sense would you even consider selling?', 'follow-up 2 text (migration 044)');
 Db::run("INSERT INTO podio_pushes (parcel_id, phone, seller_url, created_at) VALUES ('S-5.', '3135559005', 'https://podio.com/x', UTC_TIMESTAMP())");
 Db::run("UPDATE sms_threads SET next_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE phone = '3135559005'");
 $sentTo = [];
 Sms::dispatch(microtime(true) + 5);
 check($sentTo === [] && Db::val("SELECT CONCAT(state, '/', stop_reason) FROM sms_threads WHERE phone = '3135559005'") === 'stopped/podio', 'in Podio: no more follow-ups');
-check(Sms::render(2, ['first_name' => '', 'address' => '9 Elm St, Detroit']) === 'Hi, checking back on 9 Elm St, are you open to receiving an offer on it?', 'no first name: "Hi"');
+check(Sms::render(2, ['first_name' => '', 'address' => '9 Elm St, Detroit']) === 'Hey, Ron with Home Detroit again about 9 Elm St, if an offer made sense would you even consider selling?', 'render: street address only');
 check(count(Sms::threads('replies')) === 2 && count(Sms::messages('3135559005')) === 3, 'inbox lists replies; thread has every text');
 
 // ---------------------------------------------------------------- conversation list and delete

@@ -57,6 +57,7 @@ final class Sms
         'sms_goal_pacing' => '1',        // goal pacing: a daily text budget from the goal, spread evenly over the window
         'sms_goal_margin' => '20',       // % over the goal the budget aims for (replies keep coming after the texts)
         'sms_fresh_goal_pct' => '150',   // a newly published list is being worked: aim for up to this % of the goal
+        'sms_hold_steps' => '',          // steps on hold, comma separated (1 = follow-up 1): they wait in the queue
         'sms_skip_blocked' => '1',       // 1 = never text again a number a carrier spam-blocked (no 40002 retries)
         'sms_one_per_lead' => '1',       // 1 = first texts go to one number per lead at a time (others wait 3 days)
         'sms_first_enabled' => '1',      // 0 = follow-ups only: no first texts (they wait in the queue), no new traces
@@ -162,6 +163,7 @@ final class Sms
         }
         Db::setSetting('sms_allow_fast', !empty($in['sms_allow_fast']) ? '1' : '0');
         Db::setSetting('sms_tf_enabled', !empty($in['sms_tf_enabled']) ? '1' : '0');
+        Db::setSetting('sms_hold_steps', implode(',', array_filter(array_map('intval', (array)($in['sms_hold_steps'] ?? [])), static fn($v) => $v > 0)));
         Db::setSetting('sms_skip_blocked', !empty($in['sms_skip_blocked']) ? '1' : '0');
         Db::setSetting('sms_one_per_lead', !empty($in['sms_one_per_lead']) ? '1' : '0');
         Db::setSetting('sms_first_enabled', !empty($in['sms_first_enabled']) ? '1' : '0');
@@ -536,6 +538,7 @@ final class Sms
         if (self::setting('sms_skip_blocked') === '1') {
             $base .= ' AND NOT ' . self::blockedSql('t.phone'); // a number carriers blocked is never texted again
         }
+        $base .= self::heldStepsSql('t.step'); // steps put on hold on /sms (e.g. follow-up 1 while carriers block it)
         $one = self::setting('sms_one_per_lead') === '1' ? self::onePerLeadSql() : '';
         $newQ = Db::all("$base AND t.step = 0$one ORDER BY " . self::tierSql() . ", p.score DESC, t.next_at, t.phone LIMIT " . (int)$quota);
         $newQ = self::setting('sms_first_enabled') === '0' ? [] : self::capTracerfy($one !== '' ? self::firstPerLead($newQ) : $newQ); // follow-ups only
@@ -957,6 +960,18 @@ final class Sms
      * number of a lead within minutes (the same text to 2-3 numbers), which carriers block. A first text waits while
      * another number of the same lead got a text in the last ONE_PER_LEAD_DAYS days; then the next number gets its turn.
      */
+    /** Steps on hold (setting sms_hold_steps, e.g. "1"): their threads wait in the queue, nothing else changes. */
+    public static function heldSteps(): array
+    {
+        return array_values(array_unique(array_map('intval', array_filter(array_map('trim', explode(',', (string)self::setting('sms_hold_steps'))), 'is_numeric'))));
+    }
+
+    public static function heldStepsSql(string $col): string
+    {
+        $h = self::heldSteps();
+        return $h ? " AND $col NOT IN (" . implode(',', $h) . ')' : '';
+    }
+
     public const ONE_PER_LEAD_DAYS = 3;
 
     /**
