@@ -366,6 +366,7 @@ final class SmsPlanner
         $out = array_fill_keys(self::KINDS, 0);
         $tf = Sms::setting('sms_tf_enabled') === '0' ? ' AND NOT ' . Sms::tracerfySql('sms_threads.phone') : '';
         $tf .= Sms::setting('sms_skip_blocked') === '1' ? ' AND NOT ' . Sms::blockedSql('sms_threads.phone') : '';
+        $tf .= Sms::heldStepsSql('sms_threads.step');
         foreach (Db::all("SELECT step, COUNT(*) AS n FROM sms_threads WHERE state = 'active' AND next_at <= ?$tf GROUP BY step", [$end]) as $r) {
             $out[self::kind((int)$r['step'])] += (int)$r['n'];
         }
