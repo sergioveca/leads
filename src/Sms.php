@@ -542,9 +542,15 @@ final class Sms
         $one = self::setting('sms_one_per_lead') === '1' ? self::onePerLeadSql() : '';
         $newQ = Db::all("$base AND t.step = 0$one ORDER BY " . self::tierSql() . ", p.score DESC, t.next_at, t.phone LIMIT " . (int)$quota);
         $newQ = self::setting('sms_first_enabled') === '0' ? [] : self::capTracerfy($one !== '' ? self::firstPerLead($newQ) : $newQ); // follow-ups only
-        $fuQ = Db::all("$base AND t.step > 0 ORDER BY t.next_at, " . self::sendOrderSql($y) . ", t.phone LIMIT " . (int)$quota);
+        $fuQ = Db::all("$base AND t.step > 0$one ORDER BY t.next_at, " . self::sendOrderSql($y) . ", t.phone LIMIT " . (int)$quota);
+        if ($one !== '') {
+            $fuQ = self::firstPerLead($fuQ); // follow-ups too (v1.27.9): one text per household every few days
+        }
         [$newSent, $fuSent] = self::sentTodaySplit();
         $threads = self::mixOrder($newQ, $fuQ, $newSent, $fuSent, max(0, min(100, (int)self::setting('sms_new_share'))) / 100, $quota);
+        if ($one !== '') {
+            $threads = self::firstPerLead($threads); // a lead never gets a first text and a follow-up in the same run
+        }
         $sent = $follow = $stopped = $failed = $failStreak = 0;
         $note = '';
         $pausedUntil = (int)(Db::setting('sms_fail_pause_until') ?: 0);
@@ -957,8 +963,10 @@ final class Sms
      */
     /**
      * One number per seller (v1.27.0): the old SMS app texted one number per lead and delivered 96%+; Leads texted every
-     * number of a lead within minutes (the same text to 2-3 numbers), which carriers block. A first text waits while
-     * another number of the same lead got a text in the last ONE_PER_LEAD_DAYS days; then the next number gets its turn.
+     * number of a lead within minutes (the same text to 2-3 numbers), which carriers block. A text waits while another
+     * number of the same lead got a text in the last ONE_PER_LEAD_DAYS days; then the next number gets its turn. Since
+     * v1.27.9 follow-ups too: on Dec 10 one lead's 6 numbers got the same follow-up within 5 hours, and the Dec 22
+     * follow-up blocks were those households' next numbers.
      */
     /** Steps on hold (setting sms_hold_steps, e.g. "1"): their threads wait in the queue, nothing else changes. */
     public static function heldSteps(): array
