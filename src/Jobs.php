@@ -62,8 +62,10 @@ final class Jobs
             // DealMachine's plan credits and billing cycle: the cap and the planner's daily budget follow them
             $this->every('dm_usage', 3600, function () {
                 $u = SkipTrace::syncUsage();
+                $gap = SkipTrace::checkUnrecorded();
                 return ($u['plan']['name'] ?? 'plan') . ': ' . number_format((int)($u['credits']['remaining'] ?? 0)) . ' of '
-                    . number_format((int)($u['credits']['included'] ?? 0)) . ' credits left, cycle ends ' . substr((string)($u['billing_cycle']['end'] ?? ''), 0, 10);
+                    . number_format((int)($u['credits']['included'] ?? 0)) . ' credits left, cycle ends ' . substr((string)($u['billing_cycle']['end'] ?? ''), 0, 10)
+                    . ($gap ? ' · ' . number_format($gap) . ' used that Leads did not record' : '');
             }, 10);
             // listed for sale or not, for leads traced before market status was asked (free repeat lookups)
             $this->every('dm_market', 300, function () {

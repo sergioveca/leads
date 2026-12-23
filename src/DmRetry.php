@@ -147,9 +147,14 @@ final class DmRetry
         if (!self::enabled()) {
             return 'off';
         }
-        $room = self::dailyCap() - self::creditsToday();
+        // paused until a date (Detroit), e.g. the next credit cycle when this one is running out
+        $from = (string)Db::setting('dm_retry_from', '');
+        if ($from !== '' && Sms::now()->format('Y-m-d') < $from) {
+            return "paused until $from";
+        }
+        $room = min(self::dailyCap() - self::creditsToday(), SkipTrace::creditsLeft());
         if ($room <= 0) {
-            return 'daily credit cap reached (' . self::dailyCap() . ')';
+            return 'daily credit cap reached (' . self::dailyCap() . ', ' . SkipTrace::creditsLeft() . ' left this cycle)';
         }
         [$w, $params] = self::where();
         $rows = Db::all("SELECT p.parcel_id, p.workspace_id, p.county, p.address, p.municipality, p.zip, p.owner1, p.mail_address, p.mail_city, p.mail_state, p.mail_zip, p.dm_matched
@@ -186,6 +191,7 @@ final class DmRetry
 
         // 2. still no textable mobile: person search by the county owner name in the mailing ZIP
         $names = 0;
+        $stopped = '';
         foreach ($rows as $r) {
             $pid = (string)$r['parcel_id'];
             if (self::hasMobile($pid)) {
@@ -202,7 +208,16 @@ final class DmRetry
                 continue;
             }
             $names++;
-            $res = $dm->enrichByName($first, $last, $zip, self::PER_NAME);
+            try {
+                $res = $dm->enrichByName($first, $last, $zip, self::PER_NAME);
+            } catch (DealMachineException $e) {
+                if ($e->getCode() === 400) {
+                    $done[$pid] = true; // DealMachine can't search this one (e.g. "Location not found: zip"): next lead
+                    continue;
+                }
+                $stopped = $e->getMessage();
+                break; // rate limit, outage or no credits: the rest waits, what was spent is still recorded below
+            }
             $credits += (int)($res['credits']['used'] ?? 0);
             foreach ($res['data'] ?? [] as $person) {
                 $home = (string)($person['residence']['address'] ?? '');
@@ -231,11 +246,11 @@ final class DmRetry
             Db::run('UPDATE properties SET dm_retry_at = UTC_TIMESTAMP(), dm_retry_found = ? WHERE parcel_id = ?', [$has ? 1 : 0, (string)$pid]);
         }
         $msg = sprintf('DealMachine retry: %d leads, %d owners by cleaned address, %d by owner name, %d with a textable mobile now, %d credits',
-            count($done), $byAddress, $byName, $found, $credits);
+            count($done), $byAddress, $byName, $found, $credits) . ($stopped !== '' ? " (stopped: $stopped)" : '');
         Db::run(
             'INSERT INTO skiptrace_runs (client_id, workspace_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at)
              VALUES (?, ?, NULL, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
-            [$client, Workspace::DETROIT, 'dm_retry', count($done), $found, $credits, $msg]
+            [$client, Workspace::DETROIT, 'dm_retry', count($done), $found, $credits, mb_substr($msg, 0, 250)]
         );
         return $msg;
     }

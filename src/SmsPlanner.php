@@ -289,8 +289,7 @@ final class SmsPlanner
         }
         $spentToday = self::creditsSpentToday();
         if ($fixed > 0) {
-            $left = SkipTrace::monthlyCap(null) - SkipTrace::creditsUsedThisMonth();
-            return max(0, min($fixed, $left + $spentToday));
+            return max(0, min($fixed, SkipTrace::creditsLeft() + $spentToday));
         }
         // sending days left until the credits reset: DealMachine's billing cycle end (synced), else the month end
         $cycleEnd = SkipTrace::cycleEnd();
@@ -301,7 +300,7 @@ final class SmsPlanner
         for ($d = $now->setTime(0, 0); $d <= $until && $daysLeft < 62; $d = $d->modify('+1 day')) {
             $daysLeft += in_array((int)$d->format('N'), Sms::days(), true) ? 1 : 0;
         }
-        $leftThisMonth = SkipTrace::monthlyCap(null) - SkipTrace::creditsUsedThisMonth() + $spentToday; // as of this morning
+        $leftThisMonth = SkipTrace::creditsLeft() + $spentToday; // as of this morning
         return max(0, (int)floor($leftThisMonth / max(1, $daysLeft)));
     }
 
@@ -682,7 +681,7 @@ final class SmsPlanner
             if (!$ids) {
                 break;
             }
-            $left = min($budget - self::creditsSpentToday(), SkipTrace::monthlyCap(null) - SkipTrace::creditsUsedThisMonth());
+            $left = min($budget - self::creditsSpentToday(), SkipTrace::creditsLeft());
             if ($left < 2) {
                 foreach (Campaigns::untraced($cid) as $pid) {
                     Campaigns::remove($cid, $pid); // over today's budget: back to the pool
