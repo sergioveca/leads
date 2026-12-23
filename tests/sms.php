@@ -784,6 +784,11 @@ $actBody = null;
 $rep = \Leads\SkipTrace::creditReport(2, ['enrich_apn'], '2026-12-09', '2026-12-10');
 check($rep['activity'] === [['day' => '2026-12-09', 'type' => 'enrich_apn', 'api_key' => 'k', 'requests' => 2, 'credits' => 12]] && $actBody['filters'] === ['type' => ['enrich_apn']]
     && $actBody['date_range'] === ['start' => '2026-12-09T00:00:00Z', 'end' => '2026-12-10T23:59:59Z'], 'credit report: activity per day, type and key, for a type and dates');
+\Leads\SkipTrace::creditReport(1, [], '', '', 3);
+check(($actBody['page'] ?? 0) === 3 && !isset($actBody['filters']), 'credit report: starts at a later page');
+\Leads\SkipTrace::recordDnc(3, ['credits' => ['used' => 2], 'totals' => ['matched' => 2]]);
+check((int)Db::val("SELECT credits_used FROM skiptrace_runs WHERE trigger_type = 'dnc_check'") === 2, 'DNC checks: their credits are counted');
+Db::run("DELETE FROM skiptrace_runs WHERE trigger_type = 'dnc_check'");
 Db::setSetting('dm_credits_remaining', '2');
 Db::run("DELETE FROM settings WHERE `key` = 'dm_unrecorded'");
 $gap = \Leads\SkipTrace::checkUnrecorded();

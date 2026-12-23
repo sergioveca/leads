@@ -162,7 +162,7 @@ final class SkipTrace
      * Where the cycle's credits went: what Leads recorded, per day and trigger, next to DealMachine's own activity log
      * (per day, type and API key; newest first, by type and date when given). Read-only and free.
      */
-    public static function creditReport(int $pages = 10, array $types = [], string $from = '', string $to = ''): array
+    public static function creditReport(int $pages = 10, array $types = [], string $from = '', string $to = '', int $firstPage = 1): array
     {
         $start = self::cycleStart() ?? gmdate('Y-m-01 00:00:00');
         $out = ['cycle_start' => $start, 'cycle_end' => self::cycleEnd(), 'dealmachine_used' => (int)Db::setting('dm_credits_used', '0'),
@@ -174,7 +174,7 @@ final class SkipTrace
         $by = [];
         $read = 0;
         $total = 0;
-        for ($page = 1; $page <= $pages; $page++) {
+        for ($page = $firstPage; $page < $firstPage + $pages; $page++) {
             $r = $dm->activity($from !== '' ? $from . 'T00:00:00Z' : gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($start . ' UTC')), $to !== '' ? $to . 'T23:59:59Z' : null, $types, $page);
             foreach ($r['data'] ?? [] as $a) {
                 $k = substr((string)($a['created_at'] ?? ''), 0, 10) . '|' . ($a['type'] ?? '') . '|' . ($a['api_key_name'] ?? $a['api_key_id'] ?? '');
@@ -586,6 +586,18 @@ final class SkipTrace
         return $n !== '' ? $n : ($c['full_name'] ?? null);
     }
 
+    /** DNC checks are not free: DealMachine bills each number it knows (Dec 2026: 1,853 credits nobody counted). */
+    public static function recordDnc(int $numbers, array $res): void
+    {
+        $credits = (int)($res['credits']['used'] ?? 0);
+        if ($credits > 0) {
+            [, $client] = self::keyFor(null);
+            Db::run("INSERT INTO skiptrace_runs (client_id, workspace_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at)
+                     VALUES (?, ?, NULL, 'dnc_check', ?, ?, ?, ?, UTC_TIMESTAMP())",
+                [$client, Workspace::DETROIT, $numbers, (int)($res['totals']['matched'] ?? 0), $credits, "DNC check: $numbers numbers, $credits credits"]);
+        }
+    }
+
     /** Re-check DNC status for phones not checked in 30 days (up to 1,000 per call). */
     public static function recheckDnc(int $limit = 1000): int
     {
@@ -595,6 +607,7 @@ final class SkipTrace
         }
         [$key] = self::keyFor(null);
         $res = (new DealMachine($key))->checkDnc(array_column($rows, 'number'));
+        self::recordDnc(count($rows), $res);
         $now = gmdate('Y-m-d H:i:s');
         foreach ($res['data'] ?? [] as $d) {
             $num = preg_replace('/\D/', '', (string)($d['input']['number'] ?? '')) ?? '';

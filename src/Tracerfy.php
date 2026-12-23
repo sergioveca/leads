@@ -497,6 +497,9 @@ final class Tracerfy
             $now = gmdate('Y-m-d H:i:s');
             foreach (array_chunk($numbers, 1000) as $chunk) {
                 $res = $dm ? $dm->checkDnc($chunk) : (self::$fake)('DNC', '', $chunk)['body'];
+                if ($dm) {
+                    SkipTrace::recordDnc(count($chunk), $res);
+                }
                 foreach ($res['data'] ?? [] as $d) {
                     $num = preg_replace('/\D/', '', (string)($d['input']['number'] ?? '')) ?? '';
                     if (strlen($num) === 11) {
