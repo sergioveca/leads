@@ -306,7 +306,7 @@ switch (true) {
             'callable' => (int)Db::val('SELECT COUNT(DISTINCT c.parcel_id) FROM contacts c JOIN properties p ON p.parcel_id = c.parcel_id AND p.workspace_id = ? JOIN phones ph ON ph.contact_id = c.id LEFT JOIN opt_outs o ON o.value = ph.number WHERE COALESCE(ph.is_dnc,0) = 0 AND o.id IS NULL', [$ws]),
             'tax' => (int)Db::val("SELECT COUNT(DISTINCT s.parcel_id) FROM signals s JOIN properties p ON p.parcel_id = s.parcel_id AND p.workspace_id = ? WHERE s.type IN ('tax_forfeiture', 'tax_delinquent') AND s.active = 1", [$ws]),
             'blight' => (int)Db::val("SELECT COUNT(DISTINCT s.parcel_id) FROM signals s JOIN properties p ON p.parcel_id = s.parcel_id AND p.workspace_id = ? WHERE s.type IN ('blight', 'tax_suit') AND s.active = 1", [$ws]),
-            'credits' => SkipTrace::creditsUsedThisMonth(),
+            'credits' => SkipTrace::monthlyCap(null) - SkipTrace::creditsLeft(), // what is really gone, per DealMachine's balance
             'cap' => SkipTrace::monthlyCap(null),
         ];
         $jobs = Db::all('SELECT * FROM job_state ORDER BY job');
@@ -491,7 +491,7 @@ switch (true) {
                 return [null, null];
             }
         })();
-        $left = max(0, SkipTrace::monthlyCap($creditClient) - SkipTrace::creditsUsedThisMonth($creditClient));
+        $left = SkipTrace::creditsLeft($creditClient);
         $remaining = count(Pipeline::workable(LeadQuery::bulkIds($scope, $user, 20000, $untraced), $user));
         if (!empty($_POST['dry'])) {
             echo json_encode(['remaining' => $remaining, 'credits_left' => $left, 'max_credits' => $remaining * 2]);
@@ -584,7 +584,7 @@ switch (true) {
                 return [null, null];
             }
         })();
-        $left = max(0, SkipTrace::monthlyCap($creditClient) - SkipTrace::creditsUsedThisMonth($creditClient));
+        $left = SkipTrace::creditsLeft($creditClient);
         $remaining = count(Pipeline::workable(Campaigns::untraced($cid), $user));
         if (!empty($_POST['dry'])) {
             echo json_encode(['remaining' => $remaining, 'credits_left' => $left, 'max_credits' => $remaining * 2]);

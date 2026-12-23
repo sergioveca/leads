@@ -57,6 +57,17 @@ final class DealMachine
         return $this->call('GET', '/usage');
     }
 
+    /** DealMachine's own request log since a time, most expensive first (free, any API key of the account). */
+    public function activity(string $sinceIso, int $page = 1): array
+    {
+        return $this->call('POST', '/activity/search', [
+            'date_range' => ['start' => $sinceIso],
+            'sort' => [['field' => 'credits_used', 'direction' => 'desc']],
+            'per_page' => 100,
+            'page' => $page,
+        ], 30);
+    }
+
     /** County FIPS codes DealMachine expects for APN lookups. */
     public const FIPS = ['WAYNE' => self::WAYNE_FIPS, 'MACOMB' => '26099', 'OAKLAND' => '26125'] + Workspace::TX_FIPS;
 

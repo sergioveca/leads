@@ -10,6 +10,9 @@ namespace Leads;
  */
 final class SkipTrace
 {
+    /** Unrecorded DealMachine credits between two hourly syncs that trigger the Slack warning. */
+    public const UNRECORDED_ALERT = 100;
+
     /** True when a DealMachine key is set: 4Return's on Admin, or DEALMACHINE_API_KEY in .env. */
     public static function configured(): bool
     {
@@ -120,6 +123,80 @@ final class SkipTrace
         return $u;
     }
 
+    /**
+     * Credits that can really still be spent this cycle: the lower of Leads' own count (cap - recorded) and DealMachine's
+     * live balance at the last sync minus what Leads recorded since. Leads' count alone misses anything it didn't record
+     * (Dec 22, 2026: 15,855 counted, 27,727 billed), so the balance is what paces and stops the tracing.
+     */
+    public static function creditsLeft(?int $creditClient = null): int
+    {
+        $left = self::monthlyCap($creditClient) - self::creditsUsedThisMonth($creditClient);
+        $dm = self::dmRemaining();
+        $synced = (string)Db::setting('dm_usage_synced_at', '');
+        // a client with its own key has its own balance; after the cycle ends the old balance no longer applies
+        $shared = $creditClient === null || $creditClient === (int)Db::val("SELECT id FROM clients WHERE name = '4Return'");
+        if ($shared && $dm !== null && $synced !== '' && self::cycleStart() !== null) {
+            $left = min($left, $dm - (int)Db::val('SELECT COALESCE(SUM(credits_used), 0) FROM skiptrace_runs WHERE created_at > ?', [$synced]));
+        }
+        return max(0, $left);
+    }
+
+    /**
+     * After a sync: credits DealMachine billed this cycle that Leads never recorded. Warns in Slack (once a day) when
+     * that gap grows, so a leak shows up the same hour.
+     */
+    public static function checkUnrecorded(): int
+    {
+        $gap = max(0, (int)Db::setting('dm_credits_used', '0') - self::creditsUsedThisMonth());
+        $cycle = (string)self::cycleStart();
+        $last = explode('|', (string)Db::setting('dm_unrecorded', ''));
+        if (count($last) === 2 && $last[0] === $cycle && $gap - (int)$last[1] >= self::UNRECORDED_ALERT) {
+            Sms::alert('DealMachine billed ' . number_format($gap - (int)$last[1]) . ' credits since the last check that Leads did not record. '
+                . number_format((int)self::dmRemaining()) . ' credits left this cycle.', 'dm_unrecorded', ':rotating_light: Leads: ');
+        }
+        Db::setSetting('dm_unrecorded', $cycle . '|' . $gap);
+        return $gap;
+    }
+
+    /**
+     * Where the cycle's credits went: what Leads recorded, per day and trigger, next to DealMachine's own activity log
+     * (its most expensive requests first, per day, type and API key). Read-only and free.
+     */
+    public static function creditReport(int $pages = 10): array
+    {
+        $start = self::cycleStart() ?? gmdate('Y-m-01 00:00:00');
+        $out = ['cycle_start' => $start, 'cycle_end' => self::cycleEnd(), 'dealmachine_used' => (int)Db::setting('dm_credits_used', '0'),
+            'dealmachine_left' => self::dmRemaining(), 'synced_at' => Db::setting('dm_usage_synced_at'), 'leads_recorded' => self::creditsUsedThisMonth(),
+            'spendable_left' => self::creditsLeft(), 'budget_today' => SmsPlanner::creditsBudget(),
+            'recorded' => Db::all('SELECT DATE(created_at) AS day, trigger_type, COUNT(*) AS runs, SUM(submitted) AS submitted, SUM(matched) AS matched, SUM(credits_used) AS credits
+                                   FROM skiptrace_runs WHERE created_at >= ? GROUP BY day, trigger_type ORDER BY day, trigger_type', [$start])];
+        $dm = new DealMachine(self::keyFor(null)[0]);
+        $by = [];
+        $read = 0;
+        $total = 0;
+        for ($page = 1; $page <= $pages; $page++) {
+            $r = $dm->activity(gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($start . ' UTC')), $page);
+            foreach ($r['data'] ?? [] as $a) {
+                $k = substr((string)($a['created_at'] ?? ''), 0, 10) . '|' . ($a['type'] ?? '') . '|' . ($a['api_key_name'] ?? $a['api_key_id'] ?? '');
+                $by[$k] ??= ['requests' => 0, 'credits' => 0];
+                $by[$k]['requests']++;
+                $by[$k]['credits'] += (int)($a['result_summary']['credits_used'] ?? 0);
+                $read++;
+            }
+            $total = (int)($r['pagination']['total_results'] ?? $read);
+            if (empty($r['pagination']['has_next_page'])) {
+                break;
+            }
+        }
+        ksort($by);
+        $rows = [];
+        foreach ($by as $k => $v) {
+            [$day, $type, $key] = explode('|', $k, 3);
+            $rows[] = ['day' => $day, 'type' => $type, 'api_key' => $key] + $v;
+        }
+        return $out + ['activity_requests_read' => $read, 'activity_requests_total' => $total, 'activity' => $rows];
+    }
+
     /** Credits DealMachine itself says are left (last sync), or null before the first sync. */
     public static function dmRemaining(): ?int
     {
@@ -154,12 +231,11 @@ final class SkipTrace
         if (!$parcelIds) {
             return ['submitted' => 0, 'matched' => 0, 'credits' => 0, 'message' => 'Nothing to trace (already traced recently)'];
         }
-        $cap = self::monthlyCap($creditClient);
-        $used = self::creditsUsedThisMonth($creditClient);
         // ~2 credits per matched parcel (1 property + 1 owner); keep a margin
-        $room = intdiv(max(0, $cap - $used), 3);
+        $left = self::creditsLeft($creditClient);
+        $room = intdiv($left, 3);
         if ($room <= 0) {
-            return ['submitted' => 0, 'matched' => 0, 'credits' => 0, 'message' => "Monthly credit cap reached ($used / $cap)"];
+            return ['submitted' => 0, 'matched' => 0, 'credits' => 0, 'message' => "Monthly credit cap reached ($left DealMachine credits left)"];
         }
         $parcelIds = array_slice($parcelIds, 0, min($room, 250));
 
@@ -175,69 +251,82 @@ final class SkipTrace
 
         $matched = 0;
         $credits = 0;
-        // APN lookup, one call per county (DealMachine needs the county FIPS); apn column overrides parcel_id
-        $misses = [];
-        $byCounty = [];
-        foreach ($props as $pid => $p) {
-            $fips = DealMachine::FIPS[$p['county'] ?? 'WAYNE'] ?? null;
-            if ($fips === null) {
-                $misses[] = $pid; // unknown county: address lookup only
-                continue;
-            }
-            $byCounty[$fips][(string)($p['apn'] ?: $pid)] = $pid;
-        }
-        foreach ($byCounty as $fips => $apnToPid) {
-            $apns = array_keys($apnToPid);
-            $byApn = $dm->enrichByApn($apns, 'owners', (string)$fips);
-            $credits += (int)($byApn['credits']['used'] ?? 0);
-            $seen = [];
-            foreach ($byApn['data'] ?? [] as $i => $res) {
-                $apn = (string)($res['input']['apn'] ?? $apns[$i] ?? '');
-                $pid = $apnToPid[$apn] ?? ($apnToPid[$apns[$i] ?? ''] ?? null);
-                if ($pid === null) {
+        try {
+            // APN lookup, one call per county (DealMachine needs the county FIPS); apn column overrides parcel_id
+            $misses = [];
+            $byCounty = [];
+            foreach ($props as $pid => $p) {
+                $fips = DealMachine::FIPS[$p['county'] ?? 'WAYNE'] ?? null;
+                if ($fips === null) {
+                    $misses[] = $pid; // unknown county: address lookup only
                     continue;
                 }
-                $seen[$pid] = true;
-                if (!empty($res['matched'])) {
-                    self::store($pid, $res, $creditClient);
-                    $matched++;
-                } else {
-                    $misses[] = $pid;
+                $byCounty[$fips][(string)($p['apn'] ?: $pid)] = $pid;
+            }
+            foreach ($byCounty as $fips => $apnToPid) {
+                $apns = array_keys($apnToPid);
+                $byApn = $dm->enrichByApn($apns, 'owners', (string)$fips);
+                $credits += (int)($byApn['credits']['used'] ?? 0);
+                $seen = [];
+                foreach ($byApn['data'] ?? [] as $i => $res) {
+                    $apn = (string)($res['input']['apn'] ?? $apns[$i] ?? '');
+                    $pid = $apnToPid[$apn] ?? ($apnToPid[$apns[$i] ?? ''] ?? null);
+                    if ($pid === null) {
+                        continue;
+                    }
+                    $seen[$pid] = true;
+                    if (!empty($res['matched'])) {
+                        self::store($pid, $res, $creditClient);
+                        $matched++;
+                    } else {
+                        $misses[] = $pid;
+                    }
+                }
+                // parcels missing from the reply still get the address lookup
+                foreach ($apnToPid as $pid) {
+                    if (!isset($seen[$pid])) {
+                        $misses[] = $pid;
+                    }
                 }
             }
-            // parcels missing from the reply still get the address lookup
-            foreach ($apnToPid as $pid) {
-                if (!isset($seen[$pid])) {
-                    $misses[] = $pid;
-                }
-            }
-        }
 
-        // address fallback
-        $addrMap = [];
-        foreach ($misses as $pid) {
-            $p = $props[$pid];
-            if (trim((string)$p['address']) === '' || str_starts_with(trim((string)$p['address']), '0 ')) {
-                continue;
+            // address fallback
+            $addrMap = [];
+            foreach ($misses as $pid) {
+                $p = $props[$pid];
+                if (trim((string)$p['address']) === '' || str_starts_with(trim((string)$p['address']), '0 ')) {
+                    continue;
+                }
+                $city = $p['municipality'] && !str_ends_with((string)$p['municipality'], ' COUNTY') ? $p['municipality'] : '';
+                $full = trim($p['address']) . ($city ? ', ' . ucwords(strtolower($city)) : '') . ', ' . Workspace::state((int)($p['workspace_id'] ?? Workspace::DETROIT)) . ($p['zip'] ? ' ' . $p['zip'] : '');
+                $addrMap[$full] = $pid;
             }
-            $city = $p['municipality'] && !str_ends_with((string)$p['municipality'], ' COUNTY') ? $p['municipality'] : '';
-            $full = trim($p['address']) . ($city ? ', ' . ucwords(strtolower($city)) : '') . ', ' . Workspace::state((int)($p['workspace_id'] ?? Workspace::DETROIT)) . ($p['zip'] ? ' ' . $p['zip'] : '');
-            $addrMap[$full] = $pid;
-        }
-        $stillMissing = array_flip($misses);
-        if ($addrMap) {
-            $byAddr = $dm->enrichByAddress(array_keys($addrMap));
-            $credits += (int)($byAddr['credits']['used'] ?? 0);
-            $keys = array_keys($addrMap);
-            foreach ($byAddr['data'] ?? [] as $i => $res) {
-                $full = (string)($res['input']['full_address'] ?? $keys[$i] ?? '');
-                $pid = $addrMap[$full] ?? ($addrMap[$keys[$i]] ?? null);
-                if ($pid !== null && !empty($res['matched'])) {
-                    self::store($pid, $res, $creditClient);
-                    unset($stillMissing[$pid]);
-                    $matched++;
+            $stillMissing = array_flip($misses);
+            if ($addrMap) {
+                $byAddr = $dm->enrichByAddress(array_keys($addrMap));
+                $credits += (int)($byAddr['credits']['used'] ?? 0);
+                $keys = array_keys($addrMap);
+                foreach ($byAddr['data'] ?? [] as $i => $res) {
+                    $full = (string)($res['input']['full_address'] ?? $keys[$i] ?? '');
+                    $pid = $addrMap[$full] ?? ($addrMap[$keys[$i]] ?? null);
+                    if ($pid !== null && !empty($res['matched'])) {
+                        self::store($pid, $res, $creditClient);
+                        unset($stillMissing[$pid]);
+                        $matched++;
+                    }
                 }
             }
+        } catch (\Throwable $e) {
+            // a later call failed: credits the earlier ones spent are still counted
+            if ($credits > 0) {
+                Db::run(
+                    'INSERT INTO skiptrace_runs (client_id, workspace_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at)
+                     VALUES (?, (SELECT workspace_id FROM properties WHERE parcel_id = ?), ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())',
+                    [$creditClient, (string)array_key_first($props), $userId, $trigger, $matched, $matched, $credits,
+                        mb_substr("stopped by an error, $matched matched, $credits credits: " . $e->getMessage(), 0, 250)]
+                );
+            }
+            throw $e;
         }
         $now = gmdate('Y-m-d H:i:s');
         // anything submitted that came back neither matched nor as a miss (absent from the response) also counts

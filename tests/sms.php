@@ -715,6 +715,7 @@ foreach ([['R-1.', '0910-12 W. RETRY ST APT 2', null, 'OWNER, RAE', '910 W Retry
              VALUES (?, 1, 'WAYNE', 'DEARBORN', ?, ?, ?, ?, ?, 0, 95, 0, 'new', ?, ?, ?, ?)", [$pid, $street, $zip, $owner, $mail, $mzip, $now, $matched, $now, $now]);
 }
 $tfPids = static fn() => array_column(Db::all('SELECT p.parcel_id FROM properties p WHERE ' . Tracerfy::where()[0], Tracerfy::where()[1]), 'parcel_id');
+Db::run("DELETE FROM settings WHERE `key` = 'dm_retry_from'"); // migration 052 paused it on the server
 check(\Leads\DmRetry::enabled() && !array_intersect(['R-1.', 'R-2.', 'R-3.'], $tfPids()) && \Leads\DmRetry::waiting() >= 3, 'dm retry: Tracerfy waits until the DealMachine retry has run');
 $msg = \Leads\DmRetry::run(100);
 $addrCall = array_values(array_filter($dmCalls, static fn($c) => $c[0] === '/enrichment/address'))[0][1] ?? [];
@@ -736,6 +737,54 @@ Db::setSetting('dm_retry_daily_credits', '3');
 Db::run("UPDATE properties SET dm_retry_at = NULL WHERE parcel_id = 'R-3.'");
 check(str_starts_with(\Leads\DmRetry::run(100), 'daily credit cap') && $dmCalls === [], 'dm retry: stops at the daily credit cap');
 Db::run("DELETE FROM settings WHERE `key` = 'dm_retry_daily_credits'");
+
+// v1.27.13: one lead DealMachine rejects doesn't stop the run or lose the credits already spent
+$okFake = \Leads\DealMachine::$fake;
+\Leads\DealMachine::$fake = static function (string $method, string $path, ?array $body) use ($okFake): array {
+    if ($path === '/enrichment/name' && $body['data'][0]['last_name'] === 'Nobody') {
+        throw new \Leads\DealMachineException('DealMachine HTTP 400 on /enrichment/name: Location not found', 400);
+    }
+    return $okFake($method, $path, $body);
+};
+Db::run("DELETE FROM skiptrace_runs WHERE trigger_type = 'dm_retry'");
+Db::run("UPDATE properties SET dm_retry_at = NULL WHERE parcel_id = 'R-3.'");
+$msg = \Leads\DmRetry::run(100);
+check((int)Db::val("SELECT COUNT(*) FROM properties WHERE parcel_id = 'R-3.' AND dm_retry_at IS NOT NULL") === 1 && (int)Db::val("SELECT COALESCE(SUM(credits_used), 0) FROM skiptrace_runs WHERE trigger_type = 'dm_retry'") === 1,
+    'dm retry: a rejected ZIP is skipped once and the credits spent are recorded: ' . $msg);
+Db::run("UPDATE properties SET dm_retry_at = NULL WHERE parcel_id = 'R-3.'");
+$dmCalls = [];
+Db::setSetting('dm_retry_from', '2999-01-01');
+check(\Leads\DmRetry::run(100) === 'paused until 2999-01-01' && $dmCalls === [], 'dm retry: paused until a date, nothing sent');
+Db::run("DELETE FROM settings WHERE `key` = 'dm_retry_from'");
+
+// the real DealMachine balance limits the budget, not only Leads' own count
+Db::run("DELETE FROM skiptrace_runs WHERE trigger_type = 'dm_retry'");
+$saved = Db::all("SELECT `key`, `value` FROM settings WHERE `key` IN ('dm_cycle_start', 'dm_cycle_end', 'dm_credits_remaining', 'dm_credits_used', 'dm_usage_synced_at', 'monthly_credit_cap')");
+Db::setSetting('monthly_credit_cap', '30000');
+Db::setSetting('dm_cycle_start', gmdate('Y-m-d H:i:s', time() - 86400 * 10));
+Db::setSetting('dm_cycle_end', gmdate('Y-m-d H:i:s', time() + 86400 * 14));
+Db::setSetting('dm_credits_remaining', '2273');
+Db::setSetting('dm_credits_used', '27727');
+Db::setSetting('dm_usage_synced_at', gmdate('Y-m-d H:i:s', time() - 600));
+$usedBefore = \Leads\SkipTrace::creditsUsedThisMonth();
+$left0 = \Leads\SkipTrace::creditsLeft();
+Db::run("INSERT INTO skiptrace_runs (client_id, workspace_id, user_id, trigger_type, submitted, matched, credits_used, message, created_at) VALUES (NULL, 1, NULL, 'manual', 1, 1, 73, 't', UTC_TIMESTAMP())");
+check(30000 - $usedBefore > 2273 && $left0 - \Leads\SkipTrace::creditsLeft() === 73 && $left0 <= 2273, "credits left: DealMachine's balance minus what Leads spent since the sync ($left0)");
+$b = SmsPlanner::creditsBudget();
+check($b > 0 && $b <= 2273 / 8, "daily budget: the real balance spread to the reset ($b a day)");
+Db::setSetting('dm_credits_remaining', '2');
+check(\Leads\SkipTrace::trace(['R-3.'], null, null, 'manual', true)['submitted'] === 0, 'trace: stops when DealMachine is out, whatever Leads counted');
+Db::run("DELETE FROM settings WHERE `key` = 'dm_unrecorded'");
+$gap = \Leads\SkipTrace::checkUnrecorded();
+Db::setSetting('dm_credits_used', '27900');
+$alerts = count(Sms::alerts());
+check(\Leads\SkipTrace::checkUnrecorded() === $gap + 173 && count(Sms::alerts()) === $alerts + 1, 'unrecorded credits: Slack warning when the gap grows');
+Db::run("DELETE FROM settings WHERE `key` IN ('dm_unrecorded', 'dm_cycle_start', 'dm_cycle_end', 'dm_credits_remaining', 'dm_credits_used', 'dm_usage_synced_at', 'monthly_credit_cap')");
+foreach ($saved as $r) {
+    Db::setSetting($r['key'], $r['value']);
+}
+Db::run("DELETE FROM skiptrace_runs WHERE message = 't'");
+\Leads\DealMachine::$fake = $okFake;
 Db::run("DELETE FROM properties WHERE parcel_id IN ('R-1.', 'R-2.', 'R-3.')");
 Db::run("DELETE FROM contacts WHERE parcel_id IN ('R-1.', 'R-2.', 'R-3.')");
 Db::run("DELETE FROM skiptrace_runs WHERE trigger_type = 'dm_retry'");

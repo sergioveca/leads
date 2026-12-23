@@ -48,6 +48,14 @@ Batch totals: `totals{submitted, matched, unmatched}`, `credits{used, properties
 
 DNC check result: `{input{number}, matched, do_not_call, phone_type, carrier}`.
 
+## Credit pacing (v1.27.13)
+
+What can be spent is `SkipTrace::creditsLeft()`: the lower of Leads' own count (cap minus `skiptrace_runs`) and DealMachine's
+balance at the last hourly sync minus what Leads recorded since. The planner's daily budget, manual traces and the retry all
+use it, spread over the sending days to the reset. Credits DealMachine billed that Leads did not record show in the `dm_usage`
+job line and post a Slack warning when they grow by 100+ between two syncs. API tool `dm_credits` compares Leads' runs with
+DealMachine's activity log (`POST /v1/activity/search`, free). Setting `dm_retry_from` (date) pauses the retry until that day.
+
 ## Retry of DealMachine's misses before Tracerfy (v1.23.0, `src/DmRetry.php`)
 
 Every lead `/tracerfy` would offer (traced, no textable mobile) first gets **one** more DealMachine try, from the cron
