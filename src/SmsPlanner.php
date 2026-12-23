@@ -316,7 +316,7 @@ final class SmsPlanner
      */
     public static function traceRates(): array
     {
-        $r = Db::one('SELECT COALESCE(SUM(credits_used), 0) AS c, COALESCE(SUM(submitted), 0) AS s FROM skiptrace_runs WHERE created_at > UTC_TIMESTAMP() - INTERVAL 60 DAY');
+        $r = Db::one('SELECT COALESCE(SUM(credits_used), 0) AS c, COALESCE(SUM(submitted), 0) AS s FROM skiptrace_runs WHERE trigger_type <> \'dnc_check\' AND created_at > UTC_TIMESTAMP() - INTERVAL 60 DAY');
         $creditsPerLead = ((float)$r['c'] + self::PRIOR_CREDITS_PER_LEAD * 20) / ((float)$r['s'] + 20);
         $t = Db::one("SELECT COUNT(DISTINCT p.parcel_id) AS leads, COUNT(DISTINCT ph.number) AS numbers FROM properties p
                       LEFT JOIN contacts c ON c.parcel_id = p.parcel_id LEFT JOIN phones ph ON ph.contact_id = c.id AND ph.phone_type = 'wireless' AND COALESCE(ph.is_dnc, 0) = 0

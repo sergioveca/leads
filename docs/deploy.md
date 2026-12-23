@@ -29,7 +29,7 @@ Database migrations in `migrations/` apply automatically on the next request or 
 
 Treasurer CSV import → Treasurer page check (daily) → Detroit blight pass (daily, paged) → Detroit parcel owner sync (14-day refresh)
 → scoring (full rescore on the first run of each month) → automatic DealMachine skip trace if enabled (score ≥ setting,
-within monthly credit cap; never leads delivered to a client or marked dead/closed) → DNC re-check (daily, free).
+within monthly credit cap; never leads delivered to a client or marked dead/closed) → DNC re-check (daily, ~1 DealMachine credit per known number, counted since v1.27.15).
 
 ## Monitoring
 
