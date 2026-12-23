@@ -57,15 +57,14 @@ final class DealMachine
         return $this->call('GET', '/usage');
     }
 
-    /** DealMachine's own request log since a time, most expensive first (free, any API key of the account). */
-    public function activity(string $sinceIso, int $page = 1): array
+    /** DealMachine's own request log for a period, newest first (free, any API key of the account). $types = only these activity types. */
+    public function activity(string $sinceIso, ?string $untilIso = null, array $types = [], int $page = 1): array
     {
         return $this->call('POST', '/activity/search', [
-            'date_range' => ['start' => $sinceIso],
-            'sort' => [['field' => 'credits_used', 'direction' => 'desc']],
+            'date_range' => ['start' => $sinceIso] + ($untilIso ? ['end' => $untilIso] : []),
             'per_page' => 100,
             'page' => $page,
-        ], 30);
+        ] + ($types ? ['filters' => ['type' => array_values($types)]] : []), 30);
     }
 
     /** County FIPS codes DealMachine expects for APN lookups. */

@@ -774,6 +774,17 @@ $b = SmsPlanner::creditsBudget();
 check($b > 0 && $b <= 2273 / 8, "daily budget: the real balance spread to the reset ($b a day)");
 Db::setSetting('dm_credits_remaining', '2');
 check(\Leads\SkipTrace::trace(['R-3.'], null, null, 'manual', true)['submitted'] === 0, 'trace: stops when DealMachine is out, whatever Leads counted');
+Db::setSetting('dm_credits_remaining', '2273');
+$actBody = null;
+\Leads\DealMachine::$fake = static function (string $method, string $path, ?array $body) use (&$actBody): array {
+    $actBody = $body;
+    return ['data' => [['type' => 'enrich_apn', 'created_at' => '2026-12-09T10:00:00Z', 'api_key_name' => 'k', 'result_summary' => ['credits_used' => 5]],
+        ['type' => 'enrich_apn', 'created_at' => '2026-12-09T11:00:00Z', 'api_key_name' => 'k', 'result_summary' => ['credits_used' => 7]]], 'pagination' => ['total_results' => 2, 'has_next_page' => false]];
+};
+$rep = \Leads\SkipTrace::creditReport(2, ['enrich_apn'], '2026-12-09', '2026-12-10');
+check($rep['activity'] === [['day' => '2026-12-09', 'type' => 'enrich_apn', 'api_key' => 'k', 'requests' => 2, 'credits' => 12]] && $actBody['filters'] === ['type' => ['enrich_apn']]
+    && $actBody['date_range'] === ['start' => '2026-12-09T00:00:00Z', 'end' => '2026-12-10T23:59:59Z'], 'credit report: activity per day, type and key, for a type and dates');
+Db::setSetting('dm_credits_remaining', '2');
 Db::run("DELETE FROM settings WHERE `key` = 'dm_unrecorded'");
 $gap = \Leads\SkipTrace::checkUnrecorded();
 Db::setSetting('dm_credits_used', '27900');

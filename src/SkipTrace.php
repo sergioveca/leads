@@ -160,9 +160,9 @@ final class SkipTrace
 
     /**
      * Where the cycle's credits went: what Leads recorded, per day and trigger, next to DealMachine's own activity log
-     * (its most expensive requests first, per day, type and API key). Read-only and free.
+     * (per day, type and API key; newest first, by type and date when given). Read-only and free.
      */
-    public static function creditReport(int $pages = 10): array
+    public static function creditReport(int $pages = 10, array $types = [], string $from = '', string $to = ''): array
     {
         $start = self::cycleStart() ?? gmdate('Y-m-01 00:00:00');
         $out = ['cycle_start' => $start, 'cycle_end' => self::cycleEnd(), 'dealmachine_used' => (int)Db::setting('dm_credits_used', '0'),
@@ -175,7 +175,7 @@ final class SkipTrace
         $read = 0;
         $total = 0;
         for ($page = 1; $page <= $pages; $page++) {
-            $r = $dm->activity(gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($start . ' UTC')), $page);
+            $r = $dm->activity($from !== '' ? $from . 'T00:00:00Z' : gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($start . ' UTC')), $to !== '' ? $to . 'T23:59:59Z' : null, $types, $page);
             foreach ($r['data'] ?? [] as $a) {
                 $k = substr((string)($a['created_at'] ?? ''), 0, 10) . '|' . ($a['type'] ?? '') . '|' . ($a['api_key_name'] ?? $a['api_key_id'] ?? '');
                 $by[$k] ??= ['requests' => 0, 'credits' => 0];
